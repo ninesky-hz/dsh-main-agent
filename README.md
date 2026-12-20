@@ -8,7 +8,7 @@
 停滞检测、派生预算），不另起一套调度器。本仓库**就是一个可安装的 dsh 插件包**：
 一条命令即可把整套配置装到任何运行 dsh 的机器上。
 
-当前版本 **0.23.6**。零依赖（`dependencies` 为空），`yaml` 按需从宿主
+当前版本 **0.23.7**。零依赖（`dependencies` 为空），`yaml` 按需从宿主
 `node_modules` 解析，拿不到时相关能力降级而不是让插件加载失败。
 
 在 `glm-5.3`（Z.AI）上做过端到端实测（**0.10.x 时代**的记录，之后的跨模式与
@@ -17,7 +17,7 @@
 bug 的链接检查器并重跑），以及整进程重启后恢复。评分结果：m0–m5 与 m7 均为 100%。
 当前版本改动的单元测试覆盖见下文「dsh 0.2.x 兼容性」里的数字。
 
-## dsh 0.2.x 兼容性
+## dsh 0.2.x / 0.3.x 兼容性
 
 本仓库源自 `n-sky/dsh-supervisor`，自 **0.10.0** 起改名为 **`dsh-main-agent`** 并迁到
 `https://gitee.com/n-sky/dsh-main-agent.git`（旧仓库保留 0.9.4 及其以前的版本）。
@@ -36,7 +36,16 @@ bug 的链接检查器并重跑），以及整进程重启后恢复。评分结�
   注入，**不要**写 `{{cwd}}`：0.2.1 起它不是内建变量，未注册的名字会让 prompt 在装配期
   抛 `unknown prompt variable`，整个 preset 在发出模型请求之前就挂掉（0.10.1 已修）。
 
-本仓库的单元测试（`tests/` 下 51 个 `.test.mjs`）当前 `npm test` 全绿：断言数、通过数、
+对 **dsh 0.3.0-rc.4** 的适配（0.23.7）：宿主把 Cordis 升到 4.2，根上下文只能经 `Context.root` 符号取得，`ctx.root` 不再可读，`lib/cordis-compat.js` 的 `getContextRoot(ctx)` 同时兼容两代；`list_agents` 在新宿主上按整树契约（`rootOf` / `capacityOf` / `listDescendants`）注册并返回 `{ running, limit, agents }`，旧宿主仍走原来的 children/descendants 读法；`/supervisor/*` 七条路由都显式声明 `auth: 'required'`（0.3 的 webserver 默认即要求 live Peer，0.2.x 忽略该字段）；`ctx.schedule.submit` 是立即投递而不是排程，所以看门狗继续用 reminder，并在布防时把「上次进展 / 待回答 / 空转轮数」摘要拼进提醒 prompt（`lib/wake-digest.js`）；宿主可选的 `@deepseek-ai/dsh-session-auto-resume` 接管某条监督者会话时（条目状态 `queued` / `resuming` / `resumed` / `awaiting-decision`），看门狗不再另排 1 秒兜底唤醒（`readAutoResumeStatus()`），`failed` 时仍由看门狗接手，避免同一次重启出现两轮重叠或替用户撤掉恢复卡片。`/supervisor/workers` 在 0.3 宿主上附带 `capacity: { running, limit }`（`ctx.subagents.capacityOf`），Worker 卡片显示共享并发占用/上限，旧宿主退回「运行中 / 已派生总数」。`/supervisor/workers` 的 404 判定优先看结构化 `code`（`SESSION_QUERY_SESSION_NOT_FOUND` / `SESSION_NOT_FOUND`），只有无 code 的旧宿主错误才回退文本匹配，`ENOENT`/`EACCES` 之类的存储故障按 503 处理。peer 区间同时保留 0.2.x 与 0.3.0-rc.4–0.3.x：`>=0.3.0-rc.4 <0.4.0`。
+
+### 与宿主会话状态、时间线与 todo 工具的分工（0.3.0-rc.4）
+
+- **会话状态 / 时间线 / 侧栏：明确不接入。** 不注册官方时间线写入口，不往会话列表注入新侧栏项；监督动态只作为会话视图环里的独立标签页（`conversation.view`），读 `.agi/` 的持久文件并沿用自有的 5 秒轮询 / ETag。理由：官方状态与时间线是模型步骤投影，监督真正需要的是跨轮、跨重启的验收证据（`outcome.md`、`progress.jsonl`、`check_outcome`），二者语义不同；宿主 UI 契约在 0.3 仍变动，强接会把插件升级绑死在内部组件上。
+- **`dsh-tool-todo` 与 `.agi/progress.jsonl` 不冲突。** preset 里照常挂载官方 `tool-todo`，本插件不注册同名工具，也不读/改 todos。`todo_write` 是当前模型回合内的临时步骤列表；`.agi/progress.jsonl` 是监督循环的持久时间线（watchdog、Feed、验收都读它）。提示词里已写明两者各记各的，不互相替代。
+- **为什么不用 `schedule.submit`。** 0.3.0-rc.4 的 `submit(id, candidate)` 是「向已有任务立即投递观测、不消耗排程」，要求先有常驻任务 id；看门狗的职责是排下一条一次性闹钟（`create` + `{ kind: 'after', after_seconds }`），因此继续用 reminder，`submit` 不参与调度。可观测性由只读的 `GET /supervisor/loop` 与 `loopSnapshot` 提供，不触发投递。
+- **唤醒摘要。** `lib/wake-digest.js` 把上次进展、待回答条数、连续空转轮数、存活 worker 数拼进提醒（最多 240 字符，超长截断加省略号并以「以 .agi/ 当前内容为准」提示）；worker 数读不到时整项省略，而不是写成 0。
+
+本仓库的单元测试（`tests/` 下 52 个 `.test.mjs`）当前 `npm test` 全绿：断言数、通过数、
 跳过数一律以 `npm test` 打印的汇总行为准，不在这里抄 —— 抄一次就多一个会过期的数字
 （`npm test` = `node --test tests/*.test.mjs`；两个跳过项是
 `tests/preset-rows.test.mjs` 里按 preset 行解析真实宿主运行时，只在设置了 `DSH_APP_ASAR`
@@ -48,7 +57,7 @@ bug 的链接检查器并重跑），以及整进程重启后恢复。评分结�
 方法集喂给 `resolveSubagentGeneration()`），结论见版本表 0.23.0 与 0.23.2 两行；这套核对从
 rc.3 起固化成 `scripts/probe-host-seams.mjs`，下次升级一条命令复跑。
 `peerDependencies` 里 `@deepseek-ai/dsh-subagent`
-的区间是 `>=0.2.1-rc.2 <0.3.0` —— 更早的宿主没有 `ctx.subagents` 的 0.2.x 方法。
+的区间是 `>=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.4 <0.4.0` —— 更早的宿主没有 `ctx.subagents` 的 0.2.x 方法。
 
 **克隆后自测**：`git clone` 之后 `npm install` 再 `npm test` 即可。仓库根的 `.npmrc`
 带 `legacy-peer-deps=true`，跳过 `@deepseek-ai/*` 的 peer 解析 —— 那些包确实发布在
@@ -235,6 +244,7 @@ node scripts/probe-host-model-selection.mjs "<装有 0.2.2 宿主包的目录>"
 | 0.23.4 | 收 0.23.3 的尾巴，外加修掉一个「修不了自己该修现场」的工具。① `lib/goal.js` 的 `hasDirectHumanMessage()` 仍是 0.23.3 那个根因的第二半：拿 `typeof agents?.roots !== 'function'` 当能力探测，而 rc.3 起 `AgentRegistry` 公开面只有 `get()`/`list()` → 恒 `false`，它决定的 direct-human 权限与 `lib/spawn.js:683` 的 reserved 槽被静默关掉（不抛错，所以看起来只是「预留槽永远开不了」）；改成只判 `agents` 是否存在，「是不是顶层」交给下面的 `isRootExecution`，两代宿主都在那里收口。② `scripts/repair-profile.mjs` 的 `readJson()` 原先裸 `JSON.parse`：profile 的 `package.json` 一旦被 Windows 工具写成带 BOM 的 UTF-8（`Set-Content -Encoding utf8`、编辑器「UTF-8 with BOM」），它自己先报「package.json 解析失败」——恰好修不了它最该修的那种现场。这个现场今天真发生过：桌面版启动时 `dsh-app-boot` 的 `readProfileManifest` 也是裸 `JSON.parse` 读同一个文件，BOM 让 host 启动即 fatal（`crash-2026-11-14T11-33-24` / `11-34-36` 两份日志）。改为剥 `^\uFEFF`，与 `lib/checks.js` 的 `readJsonText` 同一约定。新增两条测试：一条静态守卫（`lib/` 里除 `agents-compat.js` 外出现 `.roots(` 就红，注释先剥掉再扫），一条带 BOM 的 `package.json` 仍能扫描。测试 **595 项 / 595 通过 / 0 跳过 / 0 失败 / 51 个文件** |
 | 0.23.5 | 修 **看门狗把自己判停之后再也回不来**，并把 **dsh 0.2.2-rc.4 / rc.5** 的核对结论补记进正文（见上文「dsh 0.2.x 兼容性」的三层证据：上游 compare、rc.3 ↔ rc.5 双 `npm pack` 逐文件 sha256 —— 两棵树各 2102 个文件、0 增删、56 个差异且全部落在 `package.json` 版本号 + `dsh-client-ui-sidebar/client.js` 的 `localBuildVersion()` + `dsh-llm` 的 `ErrorCodes.CONTENT_REFUSED`，以及隔离 `DSH_HOME` 装 rc.5 后真启动打 `/supervisor/health`）。① 死锁是三个各自都对的实现互锁：唤醒只能由 `dsh-schedule` 投递，而它给的 `source.kind === 'schedule'`，`humanMessages()` 只认 `'user'` —— 定时回合永远不满足「直接人类回合」；`lib/watchdog.js` 连续空转达阈值时用 `goals.block(…, { code: 'idle' })` 停目标（刻意用 block 而不是 pause：block 带原因码，重启后仍读得到「是被空转停的」）；`update_goal` 的 resume 原先只认直接人类回合 —— 于是系统停了它、却只有人能开它，而叫醒它的那条通道永远不算人。现场就在本机：`loop-state` 里 `idleTicks: 6`、`pausedBy: 'idle'`，`BRIEF.md` 写「上次停止原因：目标已 paused」，8 个 worker 全部 `ended/ready`，从此再没推进过。② 修法按**「是谁做的决定」**分权，判据只有一份：`lib/goal-policy.js` 的 `SYSTEM_HOLD_CODES = ['idle']`、`isSystemHeld(goal)`、`deriveGoalActionAuthority()`、`deriveGoalActionDenial()` —— `start` 与 `pause` 仍只认直接人类回合，`resume` 额外认 `blocked + blockedReason.code === 'idle'` 这一种系统持有；`model-reported` 阻塞与人类按下的 `paused` 照旧只有人能解除。`requireDirectHuman()` 删掉，换成 `lib/goal.js` 的 `goalActionCredential()`；系统持有的恢复在 `.agi/CHANGELOG.jsonl` 留 `authority: { kind: 'rule', id: 'goal-system-hold' }`（`lib/authority.js`，`authorityBasis()` 给它生成带判停原因的依据），与人类亲手恢复事后可分辨。③ 顺带修掉一处契约不一致：`tools/pre-execute` 守卫原先在 `humanMessages(...).at(-1) === undefined` 时直接 `next()`，于是在定时唤醒、goal 回合这些**真实工作回合里整条闸门不存在** —— 模型照 persona 调 `start_goal`，一路放行到工具本体才抛「需要一个直接人类回合」，错长在「权限」上而不是「这一轮不是人开口的那一轮」。现在同一份判据在执行前就说话：已武装 goal 的合法 goal 回合与空转判停的 resume 放行，其余 goal 写入动作直接给出对应文案；非 goal 工具不受影响（没退回只读白名单 —— 那会掐死真正需要派活儿的定时回合）。刻意**没**做：删人类限定、加第二回合确认门（DESIGN N16 已否决）、把判停改回 pause、在 `node_modules` 副本里改代码。决策记进 `DESIGN.md` N25。测试 595/51 → **602 项 / 600 通过 / 2 跳过 / 0 失败 / 51 个文件**（新增 7 例：判据与文案、凭证与账本、三例守卫行为）。生效前提：重启 dsh；重启前那个 `pausedBy: 'idle'` 的会话下次唤醒即可自己 resume |
 | 0.23.6 | 修 **「勾一个 preset 就等于每个对话都开循环」** —— 面板勾选的本义是**授予能力**（这个模式拿得到 `start_goal`、派 worker、定时器、`.agi/` 记账），不是替会话武装目标；但注入的人格第一句写着「首轮先用 start_goal 锁定一个可验收的目标」，于是任何被勾选的模式一开口就进循环，普通问答也要人来说一句「收尾」才静默。① `lib/supervise.js` 与 `scripts/inject-supervisor.mjs` 的两份 `SUPERVISOR_PERSONA` 同步改写（只改一份会让运行时注入与 `--write` 静态写入的语义分叉）：武装改挂在「操作者明确要求长任务 / 持续编排 / 继续」这个信号上，一次就能收尾的问答、单次修改、查资料按普通助手做完就停；人格里直接写明「勾成监督者只代表这些能力可用，不代表每个对话都得开一个循环」。② `README.md` 里那句「勾选的 preset 每回合都会想锁定目标、派 worker、写 `.agi/`」一并改掉 —— 它描述的是旧行为，留着会和面板语义打架。③ 新增一例反向测试钉住：persona 不许含「首轮先用 start_goal」，必须含新语义的三句判据。测试 602 → **603 项 / 601 通过 / 2 跳过 / 0 失败**。面板勾选状态未被改动（`supervisedPresets` 仍是用户勾的那几项）；生效前提：重启 dsh（人格是模块常量，运行中的进程仍持旧文案） |
+| 0.23.7 | 兼容 **dsh 0.3.0-rc.4**（不放弃 0.2.x）：① Cordis 4.2 的 `ctx.root` 访问抛「cannot get property root without inject」，新增 `lib/cordis-compat.js` 的 `getContextRoot(ctx)`（真 `ctx.root` 或 `Context.root` 符号）替换 `index.js` / `spawn.js` 的直读；② `/supervisor/*` 七条路由显式加 `auth: 'required'`；③ `list_agents` 按 0.3 整树契约注册（`rootOf` / `capacityOf` / `listDescendants`，返回 `{ running, limit, agents }`）；④ `control.js` 的校验错误改抛带 code 的 `HarnessError` 子类；⑤ 新增 `lib/wake-digest.js`，布防时把观测摘要拼进提醒 prompt；⑥ peerDependencies 增加 `>=0.3.0-rc.4 <0.4.0` 支路；⑦ 补全清单：控制台 401 的 UI 提示、`session-auto-resume` 防重复唤醒、结构化错误码审计、wake-digest 增加 running worker 数与 240 字符截断、workers 路由/卡片显示共享并发容量、`schedule.submit`/todo 分层写入文档与 persona；⑧ 同步 README/ARCHITECTURE 文档与测试（616 通过 / 2 跳过）。真机核验：rc.4 宿主启动插件无报错，`/supervisor/health`、`/supervisor/models`、`/supervisor/presets`、`/supervisor/loop`、`/supervisor/stop` 均有响应且 preset 生效 |
 
 ## 在新 PC 上运行本地课程
 
@@ -940,12 +950,13 @@ composition 文件）与 `pendingRestart`（磁盘上是否有待下次启动加
 实时目标卡片、worker（含 `outcome.md`）、进度时间线、提问
 栈、动作变更日志、笔记与任务报告，每约 5 秒刷新一次。
 它作为持久客户端插件随本 bundle 发布（`lib/client.js`，通过
-harness 的 client-modules 扫描提供），外加**六个**宿主路由：
+harness 的 client-modules 扫描提供），外加**七个**宿主路由：
 
 | 路由 | 作用 |
 |---|---|
 | `GET /supervisor/feed?ws=…` | 读取 `.agi/` 目录树（带 ETag 条件刷新，见下） |
-| `GET /supervisor/workers?session=…` | 把子级目录与 live agent 状态合成每-run worker 列表（宿主不再暴露 `subagent.list` RPC，其 catalog 也不报告 activity） |
+| `GET /supervisor/workers?session=…` | 把子级目录与 live agent 状态合成每-run worker 列表（宿主不再暴露 `subagent.list` RPC，其 catalog 也不报告 activity）；0.3 宿主另附共享并发 `capacity: { running, limit }` |
+| `GET /supervisor/loop?sessionId=…` | 只读的循环快照（目标 / worker / 待回答问题 / 下次唤醒建议），不触发投递 |
 | `GET /supervisor/health` | 宿主 `ctx.subagents` 是否具备本插件所需的 0.2.x 方法；额外带 `package`、`version` 与 `supervisorPresets`（内置 `main-agent` 恒在首位，其余来自设置里的 `supervisedPresets`）—— Feed 与设置卡片用同一份名单判定「谁是监督者」，不会各说各话 |
 | `GET /supervisor/models` | 合成 `runtime/current` + 宿主模型目录（`provider/model-id`、原生输入模态、推理能力），供设置卡片的下拉框 |
 | `GET`/`POST /supervisor/presets` | `GET` 列出每个 preset 的 `supervised` / `fileBacked` / `pendingRestart`；`POST {supervised: string[]}` 写回设置并立即对账（见「跨模式」） |
@@ -1063,7 +1074,7 @@ blank 规则、写入者归属都由控制器负责），但不启动回合 —�
 
 | 路径 | 内容 |
 |---|---|
-| `package.json` + `cordis.patch.yml` + `lib/` | dsh bundle：manifest（`dsh.bundle.patch` + `dsh.client`）、插入的行、setup/六个宿主路由、非阻塞原生目标前端、最终收敛诊断，以及浏览器那一半（`lib/client.js`：监督动态 Feed 标签页、Full stop、设置卡片）。`lib/supervise.js` 是跨模式监督层（四行替换 + `isSupervised` / `countSupervisorRows`），`lib/preset-files.js` 改注册式 preset 的 `agent.cordis.yml`，`lib/watchdog.js` 与 `lib/loop-policy.js` 是服务端兜底（补提醒、自适应唤醒、worker 停滞、派生预算、空转收尾、目标复核），`lib/loop-journal.js` 负责把循环状态、事件与每轮摘要落到 `.agi/`（`loop-state.json` / `progress.jsonl` / `BRIEF.md`），`lib/checks.js` 是 worker 验收清单的读取与执行（纯函数，不碰 `ctx`，所以测试不依赖 `node_modules`）、`lib/checks-tool.js` 注册 `check_outcome`，`lib/report.js` 读 worker 的 report 六态头行并产出带 `archived` 标记的列表、`lib/stage.js` 把「report + 是否在跑 + 有无待答 + 是否归档」判成结构化 stage、`lib/outbox.js` 是收敛通知的投递账本（入队 / 退避 / 同类保序 / 已投递标记），`lib/spawn.js` / `lib/control.js` / `lib/goal.js` 是 preset 行指向的三个前端 |
+| `package.json` + `cordis.patch.yml` + `lib/` | dsh bundle：manifest（`dsh.bundle.patch` + `dsh.client`）、插入的行、setup/七个宿主路由、非阻塞原生目标前端、最终收敛诊断，以及浏览器那一半（`lib/client.js`：监督动态 Feed 标签页、Full stop、设置卡片）。`lib/supervise.js` 是跨模式监督层（四行替换 + `isSupervised` / `countSupervisorRows`），`lib/preset-files.js` 改注册式 preset 的 `agent.cordis.yml`，`lib/watchdog.js` 与 `lib/loop-policy.js` 是服务端兜底（补提醒、自适应唤醒、worker 停滞、派生预算、空转收尾、目标复核），`lib/loop-journal.js` 负责把循环状态、事件与每轮摘要落到 `.agi/`（`loop-state.json` / `progress.jsonl` / `BRIEF.md`），`lib/checks.js` 是 worker 验收清单的读取与执行（纯函数，不碰 `ctx`，所以测试不依赖 `node_modules`）、`lib/checks-tool.js` 注册 `check_outcome`，`lib/report.js` 读 worker 的 report 六态头行并产出带 `archived` 标记的列表、`lib/stage.js` 把「report + 是否在跑 + 有无待答 + 是否归档」判成结构化 stage、`lib/outbox.js` 是收敛通知的投递账本（入队 / 退避 / 同类保序 / 已投递标记），`lib/spawn.js` / `lib/control.js` / `lib/goal.js` 是 preset 行指向的三个前端 |
 | `prompts/` | 两段人格的**源文件**：`main-agent.md`（主 Agent）与 `worker.md`（worker），外加 `CHANGELOG.md` 记录每次 revision。`agent-presets/main-agent/agent.cordis.yml` 里的两个块标量是**生成物**，由 `scripts/sync-prompts.mjs` 单向写回 —— 改人格改这里，不要改 YAML |
 | `agent-presets/main-agent/` | 监督者 preset：人格（打底、非阻塞目标设置、循环、提问）、插件自有的目标前端，以及唯一受 settings 保护的 `subagent` worker 行 |
 | `presets/main-agent.patch.yml` | 声明 `main-agent` preset 的 bundle patch；由 `scripts/sync-preset-patch.mjs` 从 `agent-presets/main-agent/` 生成（`npm test` 校验两者同步） |
@@ -1078,7 +1089,7 @@ blank 规则、写入者归属都由控制器负责），但不启动回合 —�
 | `scripts/sync-profile.mjs` | 把仓库同步到运行时**真正加载的两份拷贝**：profile 的 `node_modules/dsh-main-agent/`（宿主 `require` 这份）与 `~/.dsh/.agent-presets/main-agent/`（宿主启动时读这份 preset，`installPreset` 默认 `if-absent`，**已存在就永不覆盖**）。默认只诊断并列差异，`--apply` 才写、且先整目录备份。只同步其中一份，是「改完代码重启也没变化」的典型死法 |
 | `scripts/accept-worker.mjs` | `npm run accept -- <sessionId 或目录名> [备注]`：写 `.agi/subagents/<id>/archived.json`，把已验收的 worker 从 BRIEF 的「等用户验收」里摘掉，改显示 `ended/archived — 已验收归档` |
 | `scripts/inject-supervisor.mjs` | 命令行版的「跨模式」：把监督层写进 profile patch 的 preset 行快照（`--target <preset> --write` / `--dry-run` / `--revert`） |
-| `tests/` | 51 个 `node --test` 文件（全量 `npm test` 会打印实际的断言数）：preset 行与 patch 同步、settings 卡片、feed/stop 路由、跨模式叠加与文件改写、preset 开关状态（`pendingRestart` / `mounted`）、worker 模型策略、worker 验收（`checks.json` / `check_outcome`）、worker report 六态与 stage 分类、outbox 退避与同类保序、备份保留与 loop-state 清理、`prompts/*.md` 与 YAML 块标量的逐字节相等与写回幂等、install-spec、repair-profile 等 |
+| `tests/` | 52 个 `node --test` 文件（全量 `npm test` 会打印实际的断言数）：preset 行与 patch 同步、settings 卡片、feed/stop 路由、跨模式叠加与文件改写、preset 开关状态（`pendingRestart` / `mounted`）、worker 模型策略、worker 验收（`checks.json` / `check_outcome`）、worker report 六态与 stage 分类、outbox 退避与同类保序、备份保留与 loop-state 清理、`prompts/*.md` 与 YAML 块标量的逐字节相等与写回幂等、install-spec、repair-profile 等 |
 | `DESIGN.md` / `IMPLEMENTATION_PLAN.md` | 设计记录（Q1–Q23、A1–A6、S1–S4、N1–N23、G1）与 v2 计划 |
 
 ## 文档索引

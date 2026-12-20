@@ -90,3 +90,33 @@ test('0.2.1 的目录行没有 path，名字等于 id', async () => {
   assert.equal(projected.length, 1)
   assert.equal(projected[0].name, 'child-a')
 })
+
+test('0.3.0-rc.4 整树契约：无参数、返回 capacity 与含根 agent 的行', async () => {
+  const rootEntry = { id: 'root-1', depth: 0, parentId: undefined, path: 'lead', label: 'root', mode: 'continuable' }
+  const service = {
+    rootOf: () => rootEntry,
+    capacityOf: () => ({ running: 2, limit: 4 }),
+    listDescendants: async () => [
+      { id: 'c1', depth: 1, parentId: 'root-1', path: 'reviewer', label: 'code review', mode: 'continuable', activity: 'running' },
+      { id: 'c2', depth: 1, parentId: 'root-1', path: 'worker', label: 'one-shot', mode: 'oneshot' },
+      { id: 'c3', depth: 2, parentId: 'c1', kind: 'diagnostic', reason: 'corrupt' },
+    ],
+  }
+  const system = host({ service, running: ['root-1', 'c1'] })
+  apply(system.ctx)
+  const tool = system.tool()
+
+  assert.deepEqual(tool.parameters, {}, '0.3 契约为无参数')
+  const value = await tool.execute({}, { agent: { id: 'root-1' }, signal: undefined })
+
+  assert.equal(value.running, 2)
+  assert.equal(value.limit, 4)
+  assert.deepEqual(value.agents, [
+    { name: 'lead', status: 'running', description: 'root agent' },
+    { name: 'reviewer', status: 'running', description: 'code review' },
+    { name: 'c3', status: 'corrupt' },
+  ])
+  const rendered = tool.output.render({}, value)
+  assert.match(rendered[0].text, /Subagent capacity: running=2, limit=4/)
+  assert.match(rendered[0].text, /lead \[running\] — root agent/)
+})

@@ -172,6 +172,47 @@ test('workers merges the durable catalog with live agent state', async () => {
   assert.equal(body.workers[1].label, undefined, 'absent labels are omitted, not nulled')
 })
 
+test('workers reports shared capacity when the 0.3 host exposes capacityOf', async () => {
+  const service = compatibleService([{ id: 'child', mode: 'continuable' }])
+  let askedCaller
+  service.capacityOf = caller => {
+    askedCaller = caller
+    return { running: 2, limit: 4 }
+  }
+  const liveAgent = { id: 'root-session', status: 'running' }
+  const ctx = {
+    subagents: service,
+    agents: { get: id => (id === 'root-session' ? liveAgent : undefined) },
+  }
+  const { req, res, read } = recorder()
+  req.url = '/supervisor/workers?session=root-session'
+  await workersHandler(ctx, req, res)
+  const { status, body } = read()
+  assert.equal(status, 200)
+  assert.equal(askedCaller, liveAgent)
+  assert.deepEqual(body.capacity, { running: 2, limit: 4 })
+})
+
+test('workers omits capacity on older hosts and when the live agent is gone', async () => {
+  const older = recorder()
+  older.req.url = '/supervisor/workers?session=root-session'
+  await workersHandler({
+    subagents: compatibleService([]),
+    agents: { get: () => ({ id: 'root-session' }) },
+  }, older.req, older.res)
+  assert.equal('capacity' in older.read().body, false)
+
+  const service = compatibleService([])
+  service.capacityOf = () => ({ running: 1, limit: 2 })
+  const gone = recorder()
+  gone.req.url = '/supervisor/workers?session=root-session'
+  await workersHandler({
+    subagents: service,
+    agents: { get: () => undefined },
+  }, gone.req, gone.res)
+  assert.equal('capacity' in gone.read().body, false)
+})
+
 test('workers requires ?session and refuses a drifted host', async () => {
   const missing = recorder()
   missing.req.url = '/supervisor/workers'
@@ -202,13 +243,48 @@ test('workers separates "session never existed" (404) from "service down" (503)'
   // A durable catalog lookup for an unknown id is a client error. Reporting it
   // as 503 told the Feed to render a stale inventory as a host outage.
   const unknown = compatibleService()
-  unknown.listChildren = async () => { throw new Error('session "ghost" not found') }
+  unknown.listChildren = async () => {
+    const error = new Error('session "ghost" not found')
+    error.code = 'SESSION_QUERY_SESSION_NOT_FOUND'
+    throw error
+  }
   const missing = recorder()
   missing.req.url = '/supervisor/workers?session=ghost'
   await workersHandler({ subagents: unknown }, missing.req, missing.res)
   const notFound = missing.read()
   assert.equal(notFound.status, 404)
   assert.match(notFound.body.error, /未找到该 session/)
+
+  // Legacy 0.2.1 hosts throw plain Errors without a code; the text fallback
+  // still keeps them working.
+  const legacy = compatibleService()
+  legacy.listChildren = async () => { throw new Error('session "ghost" not found') }
+  const legacyMissing = recorder()
+  legacyMissing.req.url = '/supervisor/workers?session=ghost'
+  await workersHandler({ subagents: legacy }, legacyMissing.req, legacyMissing.res)
+  assert.equal(legacyMissing.read().status, 404)
+
+  // A structured code always wins over misleading text.
+  const coded = compatibleService()
+  coded.listChildren = async () => {
+    const error = new Error('session "ghost" not found')
+    error.code = 'SESSION_QUERY_PERSISTENCE_FAILED'
+    throw error
+  }
+  const codedFailed = recorder()
+  codedFailed.req.url = '/supervisor/workers?session=ghost'
+  await workersHandler({ subagents: coded }, codedFailed.req, codedFailed.res)
+  assert.equal(codedFailed.read().status, 503)
+
+  // ENOENT / EACCES are outages, not "no such session" — do not map them to 404.
+  for (const code of ['ENOENT', 'EACCES']) {
+    const fsError = compatibleService()
+    fsError.listChildren = async () => { throw Object.assign(new Error('ENOENT: no such file or directory'), { code }) }
+    const fsFailed = recorder()
+    fsFailed.req.url = '/supervisor/workers?session=root'
+    await workersHandler({ subagents: fsError }, fsFailed.req, fsFailed.res)
+    assert.equal(fsFailed.read().status, 503, `${code} must stay a 503`)
+  }
 
   const outage = compatibleService()
   outage.listChildren = async () => { throw new Error('persistence offline') }

@@ -2,11 +2,11 @@
 
 这个仓库只有三种东西，各自的规矩完全不同：
 
-- **`lib/`（27 个文件）** —— 纯逻辑 + 宿主接线。能被纯函数写完的就不碰宿主（唤醒策略、
+- **`lib/`（29 个文件）** —— 纯逻辑 + 宿主接线。能被纯函数写完的就不碰宿主（唤醒策略、
   目标续行判据、命名规则、模型策略都在这一侧），剩下的薄薄一层只做 `ctx` 接线：
   装 preset、挂 `/supervisor/*` 路由、把工具注册进 0.2.x 的 `ctx.subagents` 接缝。
   这条分界线是刻意的：宿主 API 会随版本变，而纯函数不会。
-- **`tests/`（51 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
+- **`tests/`（52 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
   `node_modules` 也能跑**。所以 `npm test` 在一台刚克隆的空机器上就是全部真话，
   不存在「装完依赖才知道坏没坏」。唯一一个非 `.test.mjs` 的 `harness-stub-loader.js`
   是给 `--import` 用的宿主 stub。
@@ -29,7 +29,7 @@
 
 ## 模块表
 
-`lib/` 有 27 个文件、219 处 `export` 声明（去重后 203 个不同名字）。「被谁用」只算
+`lib/` 有 29 个文件、225 处 `export` 声明（去重后 209 个不同名字）。「被谁用」只算
 真实的 `import` 方与 preset 挂载行 —— 一个都没有的那几个是宿主入口，宿主不是通过
 `import` 进来的。
 
@@ -41,6 +41,7 @@
 | `checks.js` | checks.json 的读取 / 执行 / expect 覆盖判定（纯逻辑，无宿主依赖） | `readChecks` `runChecks` `verifyExpect` `readExpect` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/spawn.js` |
 | `client.js` | 浏览器半：Feed 视图渲染，不参与任何构建步骤 | （无导出） | 宿主按 package.json 的 client 入口加载 |
 | `control.js` | `send_message` / `interrupt_agent`：把人工干预插到 worker 的下一步 | `apply` `name` `inject` | preset 行 `dsh-main-agent/control` |
+| `cordis-compat.js` | Cordis 4.1/4.2 根上下文适配：`ctx.root` 与 `Context.root` 符号两代取根 | `getContextRoot` | `lib/index.js` `lib/spawn.js` |
 | `full-stop.js` | Full stop 事务：停哪个 preset、先写哪张账 | `sessionAgentPreset` `fullStopAgent` | `lib/index.js` `lib/watchdog.js` |
 | `goal-policy.js` | 目标续行判据、安全工具白名单、GOAL.md 渲染与指纹（纯函数） | `isLongRunningContinuation` `isGoalSetupSafeTool` `goalDocDigest` `renderGoalMarkdown` | `lib/goal.js` `lib/watchdog.js` |
 | `goal.js` | goal 前端（可审阅不阻塞）：写 GOAL.md、暴露 goal 工具面 | `apply` `name` `inject` | preset 行 `dsh-main-agent/goal`；`lib/spawn.js` |
@@ -60,12 +61,15 @@
 | `subagent-compat.js` | `ctx.subagents` 的单一接缝 + 能力探针：0.2.1（嵌套 request / listChildren）与 0.2.2（扁平 spec / listDescendants）同时适配 | `startWorker` `drainWorkers` `listChildrenOf` `listDescendantsOf` `resolveSubagentGeneration` `subagentCompatible` `missingSubagentMethods` | `lib/index.js` `lib/spawn.js` `lib/watchdog.js` `lib/list-agents.js` |
 | `supervise.js` | 监督层人格的纯函数改写：compose / strip / sync / remount | `composeSupervisorPersona` `stripSupervisorLayer` `syncSupervisedLayer` `remountPreset` | `lib/index.js` `lib/preset-files.js`；`scripts/verify-persona-compose.mjs` |
 | `tool-inventory.js` | 角色 → 工具面的正面表；「worker 零工具」是它的结论，不是旁注 | `ROLES` `TOOL_MATRIX` `listToolsFor` `toolsFor` | 只有 `tests/tools-doc.test.mjs` 读它（[TOOLS.md](TOOLS.md) 的核对基准） |
-| `watchdog.js` | 服务端循环兜底：提醒簿记、stale 回收、BRIEF 重排；重启后按磁盘枚举补齐错过的唤醒 | `reconcileLoop` `activeReminders` `installLoopWatchdog` `recoveryTargets` `filterSupervisorSessionIds` `ensureLoopRecovered` `ensureBootSweep` | `lib/index.js` `lib/spawn.js` |
+| `wake-digest.js` | 布防时写入提醒 prompt 的紧凑观测摘要：上次进展 / 待回答 / 空转轮数 / 运行中 worker 数，240 字符截断（纯函数） | `renderWakeDigest` `renderReminderPrompt` `formatWakeDigest` `MAX_WAKE_DIGEST_CHARS` | `lib/watchdog.js` |
+| `watchdog.js` | 服务端循环兜底：提醒簿记、stale 回收、BRIEF 重排；重启后按磁盘枚举补齐错过的唤醒 | `reconcileLoop` `activeReminders` `installLoopWatchdog` `recoveryTargets` `filterSupervisorSessionIds` `ensureLoopRecovered` `ensureBootSweep` `readAutoResumeStatus` | `lib/index.js` `lib/spawn.js` |
 | `worker-model-policy.js` | worker 的模型 / effort / 工具 deny 纯策略 | `selectWorkerModel` `resolveWorkerEffort` `workerDeniedTools` `WORKER_DENIED_TOOLS` | `lib/index.js` `lib/spawn.js`；`scripts/probe-host-model-selection.mjs` |
+
+**定时唤醒与宿主新接口的分工。** 0.3.0-rc.4 的 `ctx.schedule.submit(id, candidate)` 是向已有任务立即投递观测、不消耗排程，要求既有 task id；看门狗的职责是排下一条一次性闹钟（`ensureReminder` 走 `create`），因此继续用 reminder，`submit` 不参与调度。可观测性走只读的 `GET /supervisor/loop` 与 `loopSnapshot`。观测摘要由 `reconcileLoop` 传入 `runningWorkers`，摘要自身不触宿主 API，并标注「以 .agi/ 当前内容为准」以区分布防时事实与到点时现状。宿主的 `dsh-tool-todo` 是当前回合步骤清单，与跨回合的 `.agi/progress.jsonl` 分层，不合并；会话状态/时间线/侧栏槽位不接入，监督动态保持为独立视图标签页。
 
 ## 测试表
 
-51 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
+52 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
 宿主 stub，不是测试。一行一个文件，写清它到底守什么 —— 一个测试文件如果说不出一句
 「它守的是什么」，那它就不是测试。
 
@@ -119,6 +123,7 @@
 | `supervise-sync.test.mjs` | `syncSupervisedLayer` 的收敛条件 |
 | `supervisor-routes.test.mjs` | `/supervisor/health` 与 `/supervisor/workers` 的响应形状 |
 | `tools-doc.test.mjs` | 工具面三向核对：[TOOLS.md](TOOLS.md)、`lib/tool-inventory.js`、preset 声明 |
+| `wake-digest.test.mjs` | 提醒 prompt 的观测摘要：进展时间、待回答数、空转轮数、运行中 worker 数与 240 字符截断、拼装 |
 | `worker-deny.test.mjs` | worker 工具 deny 的迁移（从黑名单到正面表） |
 | `worker-model-policy.test.mjs` | worker 模型 / effort 策略的解析与降级 |
 | `docs-coverage.test.mjs` | 本文这三张表与 `lib/`、`tests/` 实际文件双向相等；[REJECTED.md](REJECTED.md) 的格式 |

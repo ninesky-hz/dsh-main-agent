@@ -13,6 +13,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import test from 'node:test'
 
 import { REGISTERED_SLOTS } from '../scripts/probe-host-seams.mjs'
+import { getContextRoot } from '../lib/cordis-compat.js'
 
 const libUrl = new URL('../lib/', import.meta.url)
 
@@ -56,4 +57,40 @@ test('every import in lib/ names a package the plugin declares as a peer', async
     }
   }
   assert.deepEqual([...specs].filter(spec => !peers.has(spec)), [], '有宿主导入没有写进 peerDependencies')
+})
+
+test('getContextRoot reads Cordis 4.1 ctx.root and the 4.2+ Context.root symbol', () => {
+  const root = { id: 'root' }
+  assert.equal(getContextRoot({ root }), root)
+  assert.equal(getContextRoot({ [Symbol.for('cordis.root')]: root }), root)
+
+  // Cordis 4.2: the old getter throws on a plugin fiber; the symbol still works.
+  const modern = {
+    get root() {
+      throw new Error('cannot get property "root" without inject')
+    },
+    [Symbol.for('cordis.root')]: root,
+  }
+  assert.equal(getContextRoot(modern), root)
+
+  const bare = {}
+  assert.equal(getContextRoot(bare), bare)
+  assert.equal(getContextRoot(undefined), undefined)
+})
+
+test('every /supervisor route declares explicit required auth (0.3 connection policy)', async () => {
+  const index = await readFile(new URL('index.js', libUrl), 'utf8')
+  const routes = [...index.matchAll(/webServer\.register\(\{\s*kind: 'exact',([\s\S]{0,200}?)path: '(\/supervisor\/[^']+)'/g)]
+  assert.equal(routes.length, 7, '应有 7 条 /supervisor 路由')
+  const missing = routes.filter(([, body]) => !/auth: 'required'/.test(body)).map(([, , path]) => path)
+  assert.deepEqual(missing, [], '有 /supervisor 路由没有显式声明 auth: required')
+})
+
+test('dsh-* peer ranges admit 0.3.0-rc.4 and later 0.3.x while keeping 0.2.x', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
+    if (!name.startsWith('@deepseek-ai/dsh-')) continue
+    assert.match(range, /<0\.3\.0/, `${name} 应保留 0.2.x 区间`)
+    assert.match(range, />=0\.3\.0-rc\.4 <0\.4\.0/, `${name} 应纳入 0.3.0-rc.4..0.3.x`)
+  }
 })

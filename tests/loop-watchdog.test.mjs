@@ -542,7 +542,7 @@ test('the sweep picks supervisor sessions out of raw headers, never child or arc
 })
 
 /** ensureBootSweep 的最小 ctx：磁盘上有会话，内存里一条 agent 都没有（重启后的样子）。 */
-function bootCtx({ headers = [], live = [], archivedIds = [], cwd, goal = { phase: 'active' } } = {}) {
+function bootCtx({ headers = [], live = [], archivedIds = [], cwd, goal = { phase: 'active' }, autoResume } = {}) {
   const calls = []
   const agents = new Map()
   const agentOf = id => {
@@ -576,6 +576,7 @@ function bootCtx({ headers = [], live = [], archivedIds = [], cwd, goal = { phas
       if (name === 'sessionPersistence') return { list: async () => headers.map(header => ({ header })) }
       if (name === 'workspaceRegistry') return { archivedSessionIds: archivedIds }
       if (name === 'subagents') return { listChildren: async () => [] }
+      if (name === 'sessionAutoResume') return autoResume
       return undefined
     },
     waterfall: async (name, sessionId) => {
@@ -663,6 +664,79 @@ test('recovering a crashed loop is idempotent across a burst of startup sweeps',
   const second = await ensureLoopRecovered(ctx, agent, quietLog)
   assert.notEqual(second?.action, 'recover')
   assert.ok(!calls.slice(mark).includes('create:session-twice:1'), '第二轮不该再立刻唤醒')
+})
+
+test('readAutoResumeStatus 只认接管中的四态：failed、别的会话、没有服务都不算接管', async () => {
+  const { readAutoResumeStatus } = await import('../lib/watchdog.js')
+  const serviceWith = (sessionId, status) => ({
+    get: name => (name === 'sessionAutoResume'
+      ? { view: { items: [{ sessionId, status }] } }
+      : undefined),
+  })
+  for (const status of ['queued', 'resuming', 'resumed', 'awaiting-decision']) {
+    assert.equal(readAutoResumeStatus(serviceWith('s1', status), 's1'), status)
+  }
+  assert.equal(readAutoResumeStatus(serviceWith('s1', 'failed'), 's1'), undefined)
+  assert.equal(readAutoResumeStatus(serviceWith('s1', 'queued'), 's2'), undefined)
+  assert.equal(readAutoResumeStatus({ get: () => undefined }, 's1'), undefined)
+  assert.equal(readAutoResumeStatus({ get: () => ({}) }, 's1'), undefined)
+  assert.equal(readAutoResumeStatus({ get: () => ({ view: { items: 'nope' } }) }, 's1'), undefined)
+})
+
+test('session-auto-resume 接管时，冷启动恢复让路，不抢着再排一条提醒', async () => {
+  const { ensureBootSweep } = await import('../lib/watchdog.js')
+  const { writeLoopState, sessionKeyOf } = await import('../lib/loop-journal.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-boot-'))
+  const header = { id: 'session-handoff', agentPreset: 'main-agent' }
+  const now = Date.now()
+  writeLoopState(cwd, { lastArmAt: now - 7_300_000, leaseExpiresAt: now - 7_200_000 }, sessionKeyOf(header))
+
+  const { ctx, calls } = bootCtx({
+    headers: [header],
+    cwd,
+    autoResume: { view: { items: [{ sessionId: 'session-handoff', status: 'queued' }] } },
+  })
+  const outcome = await ensureBootSweep(ctx, quietLog)
+
+  assert.deepEqual(outcome.recovered, [], '恢复归 auto-resume，不算我们补的唤醒')
+  assert.ok(!calls.some(call => call.startsWith('create:session-handoff:')), '不该再排 1 秒兜底提醒')
+  const progress = readFileSync(join(cwd, '.agi', 'progress.jsonl'), 'utf8')
+  assert.match(progress, /recovery-delegated/, '让路这件事要留痕')
+  assert.doesNotMatch(progress, /wake-recovered/)
+})
+
+test('auto-resume 卡在等用户决定时同样让路；恢复失败后由看门狗接手', async () => {
+  const { ensureLoopRecovered } = await import('../lib/watchdog.js')
+  const { writeLoopState, sessionKeyOf } = await import('../lib/loop-journal.js')
+
+  const askCwd = mkdtempSync(join(tmpdir(), 'dsma-boot-'))
+  const asking = {
+    id: 'session-asking',
+    session: { id: 'session-asking', header: { version: 4, cwd: askCwd, agentPreset: 'main-agent' } },
+  }
+  const now = Date.now()
+  writeLoopState(askCwd, { lastArmAt: now - 7_300_000, leaseExpiresAt: now - 7_200_000 }, sessionKeyOf(asking.session))
+  const ask = bootCtx({
+    cwd: askCwd,
+    autoResume: { view: { items: [{ sessionId: 'session-asking', status: 'awaiting-decision' }] } },
+  })
+  const askOutcome = await ensureLoopRecovered(ask.ctx, asking, quietLog)
+  assert.equal(askOutcome.action, 'none', '等用户拍板时不能插一条唤醒替用户撤掉卡片')
+  assert.ok(!ask.calls.some(call => call.startsWith('create:')))
+
+  const failCwd = mkdtempSync(join(tmpdir(), 'dsma-boot-'))
+  const failed = {
+    id: 'session-failed',
+    session: { id: 'session-failed', header: { version: 4, cwd: failCwd, agentPreset: 'main-agent' } },
+  }
+  writeLoopState(failCwd, { lastArmAt: now - 7_300_000, leaseExpiresAt: now - 7_200_000 }, sessionKeyOf(failed.session))
+  const fail = bootCtx({
+    cwd: failCwd,
+    autoResume: { view: { items: [{ sessionId: 'session-failed', status: 'failed' }] } },
+  })
+  const failOutcome = await ensureLoopRecovered(fail.ctx, failed, quietLog)
+  assert.equal(failOutcome.action, 'recover', 'auto-resume 放弃了就该由我们恢复')
+  assert.ok(fail.calls.includes('create:session-failed:1'))
 })
 
 test('监督者 preset 由设置决定：打开的那个也进扫描范围', async () => {

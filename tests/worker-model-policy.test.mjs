@@ -183,9 +183,9 @@ test('workers cannot open a child-local user question that the supervisor cannot
   // hand-written literal. Preset-specific denials join it as an argument, so a
   // preset narrowed by the retired `toolFilter.deny` spelling keeps its list.
   assert.match(spawnSource, /toolFilter: workerToolFilter\(workerDeniedTools\(config\)\)/)
-  assert.match(spawnSource, /ctx\.root\.on\('agent\/created'/)
-  assert.match(spawnSource, /ctx\.root\.on\('agent\/request'/)
-  assert.match(spawnSource, /ctx\.root\.on\('session\/event'/)
+  assert.match(spawnSource, /root\.on\('agent\/created'/)
+  assert.match(spawnSource, /root\.on\('agent\/request'/)
+  assert.match(spawnSource, /root\.on\('session\/event'/)
   assert.match(spawnSource, /event\.type === 'request\/header'/)
   assert.match(spawnSource, /pendingEfforts\.set\(childId, effort\.reasoningEffort\)/)
   assert.match(spawnSource, /childId,\n\s+request,/)
@@ -307,10 +307,10 @@ test('spawn pins effort before the first step and never rewrites a 0.2.2 request
   // ≤0.2.1: the request listener stays the seam, but only for hosts without
   // `agent.model` — from 0.2.2 on a differing reasoningEffort throws after step
   // preparation.
-  assert.match(source, /ctx\.root\.on\('agent\/request'/)
+  assert.match(source, /root\.on\('agent\/request'/)
   const listener = source.slice(
-    source.indexOf("ctx.root.on('agent/request'"),
-    source.indexOf("ctx.root.on('session/event'"),
+    source.indexOf("root.on('agent/request'"),
+    source.indexOf("root.on('session/event'"),
   )
   assert.match(listener, /if \(hostUsesModelSelection\(agent\)\) return next\(\)/)
   assert.ok(
