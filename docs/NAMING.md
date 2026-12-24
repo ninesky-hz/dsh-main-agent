@@ -132,9 +132,9 @@
 | `supervisorFileAnchorReport` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；8 处引用、3 个文件 |
 | `terminalFailureAt` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；7 处引用、2 个文件 |
 | `treeCapacityOf` | A | 名词式查询：返回宿主 0.3+ 树级激活池的 `{ running, limit, full }` 快照，旧宿主返回 undefined |
-| `treeWorkPending` | A | 名词式查询：问宿主「整棵 worker 树是否还有没收敛的成员」，只观察、不改变任何状态 |
 | `verifyExpect` | B | 动词 `verify` 不在四类里：它确实会做事，但那个动作没落在四类动词上；20 处引用、3 个文件 |
 | `watchdogPlan` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；11 处引用、3 个文件 |
+| `whenTreeIdle` | B | 动词 `when` 不在四类里：它返回宿主 `waitForTreeWork(caller)` 的等待 Promise，事件驱动唤醒的挂点，不写状态；旧宿主返回 undefined |
 | `workerDeadlineExceeded` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；7 处引用、3 个文件 |
 | `workerDeniedTools` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；13 处引用、4 个文件 |
 | `workerModelKey` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；10 处引用、3 个文件 |

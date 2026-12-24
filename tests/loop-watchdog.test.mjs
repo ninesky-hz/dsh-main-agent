@@ -1057,3 +1057,90 @@ test('叠装两份监听只巡检一次：窗口是模块级的，不跟着安�
     `同一会话同一拍只该巡检一次，实际：${calls.join(',')}`,
   )
 })
+
+/** 事件驱动唤醒的落盘准备：假宿主带 0.3 的 capacityOf + waitForTreeWork。 */
+function settlementCtx(cwd, { running = 1 } = {}) {
+  const calls = []
+  const waits = []
+  const schedule = {
+    list: async ({ sessionId }) => {
+      calls.push(`list:${sessionId}`)
+      return []
+    },
+    create: async (sessionId, request) => {
+      calls.push(`create:${sessionId}:${request.after_seconds}`)
+      return { id: `created-${calls.length}`, ...request }
+    },
+    delete: async ({ id }) => {
+      calls.push(`delete:${id}`)
+      return { id, deleted: true }
+    },
+  }
+  let listener
+  const ctx = {
+    effect: fn => { fn() },
+    on: (name, fn) => { if (name === 'agent/pre-step') listener = fn; return () => {} },
+    get: name => {
+      if (name === 'supervisorSettings') {
+        return { current: () => ({ wakeMinutes: 5, questionWaitMinutes: 2 }) }
+      }
+      if (name === 'goals') return { get: () => ({ phase: 'active' }) }
+      if (name === 'schedule') return schedule
+      if (name === 'sessionAutoResume') return undefined
+      if (name === 'subagents') {
+        return {
+          listChildren: async () => [],
+          capacityOf: () => ({ running, limit: 4, full: running >= 4 }),
+          waitForTreeWork: () => new Promise(resolve => { waits.push(resolve) }),
+        }
+      }
+      return undefined
+    },
+  }
+  return { ctx, calls, waits, listener: () => listener }
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+test('事件驱动唤醒：树忙时挂上 waitForTreeWork，收敛后立刻排 1 秒巡检', async () => {
+  const { installLoopWatchdog } = await import('../lib/watchdog.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-settle-'))
+  const { ctx, calls, waits, listener } = settlementCtx(cwd)
+  installLoopWatchdog(ctx, quietLog)
+  const agent = {
+    id: 'session-settle-1',
+    session: { id: 'session-settle-1', header: { version: 4, cwd, agentPreset: 'main-agent' } },
+  }
+  await listener()({ agent, signal: undefined }, async () => ({ kind: 'continue' }))
+
+  for (let i = 0; i < 50 && waits.length === 0; i += 1) await sleep(20)
+  assert.equal(waits.length, 1, '树忙（capacityOf.running > 0）就该挂上事件等待者')
+  assert.ok(!calls.includes('create:session-settle-1:1'), '收敛之前不该有 1 秒唤醒')
+
+  waits[0](true)
+  for (let i = 0; i < 60 && !calls.includes('create:session-settle-1:1'); i += 1) await sleep(50)
+  assert.ok(calls.includes('create:session-settle-1:1'), '树收敛后应立刻补一条 1 秒后到期的提醒')
+  const events = readFileSync(join(cwd, '.agi', 'progress.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(events.some(record => record.event === 'wake-settlement'), '要留一条可审计的时间线事件')
+})
+
+test('事件驱动唤醒：监督者已进入新回合（纪元变了）就不再补提醒', async () => {
+  const { installLoopWatchdog } = await import('../lib/watchdog.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-settle-epoch-'))
+  const { ctx, calls, waits, listener } = settlementCtx(cwd)
+  installLoopWatchdog(ctx, quietLog)
+  const agent = {
+    id: 'session-settle-2',
+    session: { id: 'session-settle-2', header: { version: 4, cwd, agentPreset: 'main-agent' } },
+  }
+  await listener()({ agent, signal: undefined }, async () => ({ kind: 'continue' }))
+  for (let i = 0; i < 50 && waits.length === 0; i += 1) await sleep(20)
+  assert.equal(waits.length, 1)
+
+  // 宿主先一步把监督者叫醒：新一轮 pre-step 作废这一回合的等待者。
+  await listener()({ agent, signal: undefined }, async () => ({ kind: 'continue' }))
+  waits[0](true)
+  await sleep(1_200)
+  assert.ok(!calls.includes('create:session-settle-2:1'), '已被叫醒的会话不能再叠一条 1 秒提醒')
+})

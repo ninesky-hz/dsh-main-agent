@@ -150,7 +150,7 @@
 | `SETTINGS_NS` | `lib/index.js` | 设置命名空间字符串常量，值由 settings-card 渲染出的卡片间接钉住 |
 | `LOOP_LESSONS_FILE` | `lib/loop-journal.js` | 文件名常量（`LESSONS.md`）；读它的 `readLessons` 有测试 |
 | `treeCapacityOf` | `lib/subagent-compat.js` | 薄适配器：读宿主 0.3+ 的 `capacityOf(caller)` 并归一；决策逻辑由 `parallel-gate.test.mjs` 覆盖，接线由 `spawn-tool.test.mjs` 的假宿主覆盖 |
-| `treeWorkPending` | `lib/subagent-compat.js` | 薄适配器：带短超时探测宿主 `waitForTreeWork(caller)` 是否仍在等待；当前尚无调用方，留给后续完成事件驱动唤醒接入 |
+| `whenTreeIdle` | `lib/subagent-compat.js` | 薄适配器：把宿主 `waitForTreeWork(caller)` 的等待 Promise 归一为 `Promise<boolean>`；由 `installLoopWatchdog` 在树忙时挂上，`loop-watchdog.test.mjs` 用假宿主覆盖 |
 | `WAKE_BANDS` | `lib/loop-policy.js` | 策略曲线参数，被 `adaptiveWake` 读取；行为由 loop-watchdog 间接钉住 |
 | `MAX_RENEWALS` | `lib/loop-policy.js` | 同上：续期次数上限 |
 | `RENEW_AT_RATIO` | `lib/loop-policy.js` | 同上：续期触发比例 |
