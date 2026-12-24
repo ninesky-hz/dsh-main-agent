@@ -86,7 +86,7 @@ test('every /supervisor route declares explicit required auth (0.3 connection po
   assert.deepEqual(missing, [], '有 /supervisor 路由没有显式声明 auth: required')
 })
 
-test('dsh-* peer ranges admit 0.3.0-rc.4 and later 0.3.x while keeping 0.2.x', async () => {
+test('dsh-* peer ranges admit 0.3.0-rc.4 / rc.5 and later 0.3.x while keeping 0.2.x', async () => {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
     if (!name.startsWith('@deepseek-ai/dsh-')) continue
