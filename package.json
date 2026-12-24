@@ -10,6 +10,7 @@
     "./spawn": "./lib/spawn.js",
     "./control": "./lib/control.js",
     "./list-agents": "./lib/list-agents.js",
+    "./switch-model": "./lib/switch-model.js",
     "./goal": "./lib/goal.js",
     "./checks": "./lib/checks-tool.js",
     "./package.json": "./package.json",

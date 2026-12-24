@@ -453,6 +453,13 @@
               - id: tool-subagent-list-agents
                 name: dsh-main-agent/list-agents
 
+              # 0.3.0 起宿主提供 selectModel(childId, selection, authority, signal)：
+              # 只改子会话的后续模型选择，不追加消息、不打断当前回合。本行把它暴露为
+              # `switch_worker_model`（仅 lead 使用），白名单与推理强度政策与 `subagent`
+              # 共用 lib/worker-model-policy.js；0.2.x 宿主没有该接缝时不注册。
+              - id: tool-subagent-switch-model
+                name: dsh-main-agent/switch-model
+
               # Dev Agent（DESIGN.md N1，由 N10 推广）：本插件拥有
               # 唯一面向模型的 `subagent` 行。它保留原生可续跑的 `spawn`
               # 后端，但要求从实时的 Settings ->

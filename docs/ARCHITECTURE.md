@@ -2,11 +2,11 @@
 
 这个仓库只有三种东西，各自的规矩完全不同：
 
-- **`lib/`（29 个文件）** —— 纯逻辑 + 宿主接线。能被纯函数写完的就不碰宿主（唤醒策略、
+- **`lib/`（31 个文件）** —— 纯逻辑 + 宿主接线。能被纯函数写完的就不碰宿主（唤醒策略、
   目标续行判据、命名规则、模型策略都在这一侧），剩下的薄薄一层只做 `ctx` 接线：
   装 preset、挂 `/supervisor/*` 路由、把工具注册进 0.2.x 的 `ctx.subagents` 接缝。
   这条分界线是刻意的：宿主 API 会随版本变，而纯函数不会。
-- **`tests/`（52 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
+- **`tests/`（54 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
   `node_modules` 也能跑**。所以 `npm test` 在一台刚克隆的空机器上就是全部真话，
   不存在「装完依赖才知道坏没坏」。唯一一个非 `.test.mjs` 的 `harness-stub-loader.js`
   是给 `--import` 用的宿主 stub。
@@ -29,7 +29,7 @@
 
 ## 模块表
 
-`lib/` 有 29 个文件、225 处 `export` 声明（去重后 209 个不同名字）。「被谁用」只算
+`lib/` 有 31 个文件、234 处 `export` 声明（去重后 215 个不同名字）。「被谁用」只算
 真实的 `import` 方与 preset 挂载行 —— 一个都没有的那几个是宿主入口，宿主不是通过
 `import` 进来的。
 
@@ -50,6 +50,7 @@
 | `loop-journal.js` | 循环记账：loop-state / progress.jsonl / BRIEF 的读写与渲染，BRIEF 的读回执 | `readLoopState` `appendLoopEvent` `deriveBriefReceipt` `renderBriefReceipt` `renderBrief` `writeBrief` | `lib/spawn.js` `lib/watchdog.js` |
 | `loop-policy.js` | 自适应唤醒策略：什么时候醒、醒几次、什么时候判 stale（纯函数） | `adaptiveWake` `watchdogPlan` `budgetVerdict` `policySnapshot` | `lib/goal.js` `lib/index.js` `lib/watchdog.js` |
 | `outbox.js` | 待投递持久队列：退避、去重、失败记账 | `enqueue` `dueEntries` `markDelivered` `renderOutboxNotice` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js` |
+| `parallel-gate.js` | 并发闸门的纯决策：0.3+ 宿主树级激活池是最终约束，插件上限只在显式配置得更紧时补闸；预留的人类槽位不越过宿主池 | `planParallelGate` `describeParallelPolicy` | `lib/spawn.js` |
 | `preset-files.js` | 没有 loader 行的 preset 走文件改写，并留 `.supervisor.bak` 以便回滚 | `applySupervisorToFile` `stripSupervisorFromFile` `presetFile` `hasSupervisorBackup` | `lib/index.js` |
 | `report.js` | worker report 六态（progress / waiting / ready / blocked / failed / dropped）的读取与归档 | `readReport` `describeReport` `collectReports` `archiveWorker` | `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js`；`scripts/accept-worker.mjs` |
 | `schedule-fold.js` | schedule / change 事件的本地折叠：把一串变更读成当前排程 | `foldScheduleEvents` `ScheduleLogError` | `lib/index.js` `lib/watchdog.js` |
@@ -60,16 +61,17 @@
 | `stage.js` | worker stage 分类（first-match-wins）与标签渲染 | `workerStage` `renderStageLabel` `canRetry` | `lib/loop-journal.js` |
 | `subagent-compat.js` | `ctx.subagents` 的单一接缝 + 能力探针：0.2.1（嵌套 request / listChildren）与 0.2.2（扁平 spec / listDescendants）同时适配 | `startWorker` `drainWorkers` `listChildrenOf` `listDescendantsOf` `resolveSubagentGeneration` `subagentCompatible` `missingSubagentMethods` | `lib/index.js` `lib/spawn.js` `lib/watchdog.js` `lib/list-agents.js` |
 | `supervise.js` | 监督层人格的纯函数改写：compose / strip / sync / remount | `composeSupervisorPersona` `stripSupervisorLayer` `syncSupervisedLayer` `remountPreset` | `lib/index.js` `lib/preset-files.js`；`scripts/verify-persona-compose.mjs` |
+| `switch-model.js` | `switch_worker_model` 工具：经 0.3.0+ 宿主 `selectModel` 给自己树里的 worker 热切换后续模型（不追加消息、不打断当前回合）；白名单与推理强度政策与 `subagent` 共用 | `apply` `name` `inject` `SWITCH_MODEL_TOOL` | preset 行 `dsh-main-agent/switch-model` |
 | `tool-inventory.js` | 角色 → 工具面的正面表；「worker 零工具」是它的结论，不是旁注 | `ROLES` `TOOL_MATRIX` `listToolsFor` `toolsFor` | 只有 `tests/tools-doc.test.mjs` 读它（[TOOLS.md](TOOLS.md) 的核对基准） |
 | `wake-digest.js` | 布防时写入提醒 prompt 的紧凑观测摘要：上次进展 / 待回答 / 空转轮数 / 运行中 worker 数，240 字符截断（纯函数） | `renderWakeDigest` `renderReminderPrompt` `formatWakeDigest` `MAX_WAKE_DIGEST_CHARS` | `lib/watchdog.js` |
 | `watchdog.js` | 服务端循环兜底：提醒簿记、stale 回收、BRIEF 重排；重启后按磁盘枚举补齐错过的唤醒 | `reconcileLoop` `activeReminders` `installLoopWatchdog` `recoveryTargets` `filterSupervisorSessionIds` `ensureLoopRecovered` `ensureBootSweep` `readAutoResumeStatus` | `lib/index.js` `lib/spawn.js` |
-| `worker-model-policy.js` | worker 的模型 / effort / 工具 deny 纯策略 | `selectWorkerModel` `resolveWorkerEffort` `workerDeniedTools` `WORKER_DENIED_TOOLS` | `lib/index.js` `lib/spawn.js`；`scripts/probe-host-model-selection.mjs` |
+| `worker-model-policy.js` | worker 的模型 / effort / 工具 deny 纯策略 | `selectWorkerModel` `resolveModelAllowlist` `resolveWorkerEffort` `workerDeniedTools` `WORKER_DENIED_TOOLS` | `lib/index.js` `lib/spawn.js` `lib/switch-model.js`；`scripts/probe-host-model-selection.mjs` |
 
 **定时唤醒与宿主新接口的分工。** 0.3.0-rc.4 的 `ctx.schedule.submit(id, candidate)` 是向已有任务立即投递观测、不消耗排程，要求既有 task id；看门狗的职责是排下一条一次性闹钟（`ensureReminder` 走 `create`），因此继续用 reminder，`submit` 不参与调度。可观测性走只读的 `GET /supervisor/loop` 与 `loopSnapshot`。观测摘要由 `reconcileLoop` 传入 `runningWorkers`，摘要自身不触宿主 API，并标注「以 .agi/ 当前内容为准」以区分布防时事实与到点时现状。宿主的 `dsh-tool-todo` 是当前回合步骤清单，与跨回合的 `.agi/progress.jsonl` 分层，不合并；会话状态/时间线/侧栏槽位不接入，监督动态保持为独立视图标签页。
 
 ## 测试表
 
-52 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
+54 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
 宿主 stub，不是测试。一行一个文件，写清它到底守什么 —— 一个测试文件如果说不出一句
 「它守的是什么」，那它就不是测试。
 
@@ -96,6 +98,7 @@
 | `loop-watchdog.test.mjs` | 唤醒策略曲线 + watchdog 的纯策略部分 |
 | `naming.test.mjs` | 命名纪律棘轮：四类动词常量与文档双向相等、例外表仍然对得上源码 |
 | `outbox.test.mjs` | 待投递队列的退避、去重、失败重试 |
+| `parallel-gate.test.mjs` | 并发闸门决策：宿主池已满提前拒绝、插件上限仅更紧时生效、预留槽只属于插件上限、0.2.x 行为不变 |
 | `policy-digest.test.mjs` | 策略变更触发的重校验（digest 变了就得重算） |
 | `preset-files.test.mjs` | composition 文件改写与 `.supervisor.bak` 回滚 |
 | `preset-patch.test.mjs` | `presets/main-agent.patch.yml` 的声明行与生成物一致 |
@@ -122,6 +125,7 @@
 | `supervise-persona-compose.test.mjs` | 人格叠加：dev agent + 监督层不互相吃掉 |
 | `supervise-sync.test.mjs` | `syncSupervisedLayer` 的收敛条件 |
 | `supervisor-routes.test.mjs` | `/supervisor/health` 与 `/supervisor/workers` 的响应形状 |
+| `switch-model.test.mjs` | `switch_worker_model`：0.3.0+ 宿主接缝、白名单 schema 与重读、推理强度政策、`runtime/current`、拒绝自己、设置变更重挂 |
 | `tools-doc.test.mjs` | 工具面三向核对：[TOOLS.md](TOOLS.md)、`lib/tool-inventory.js`、preset 声明 |
 | `wake-digest.test.mjs` | 提醒 prompt 的观测摘要：进展时间、待回答数、空转轮数、运行中 worker 数与 240 字符截断、拼装 |
 | `worker-deny.test.mjs` | worker 工具 deny 的迁移（从黑名单到正面表） |
@@ -130,7 +134,7 @@
 
 ## 未受测导出（棘轮基线：只许缩小）
 
-28 条。判据是机械的：一个 `export` 名字没有出现在任何 `tests/*.test.mjs` 里，就必须
+30 条。判据是机械的：一个 `export` 名字没有出现在任何 `tests/*.test.mjs` 里，就必须
 登记在这里并写明理由 —— **登记不是豁免，是欠账**。反方向也管：谁把它们写进测试，
 这一行就必须删掉（表里留着已经受测的名字同样红），所以这张表只会越来越短。
 
@@ -145,6 +149,8 @@
 | `feedFingerprint` | `lib/index.js` | Feed 缓存指纹，只在 `/supervisor/feed` 处理器内用；渲染由 feed-view 覆盖 |
 | `SETTINGS_NS` | `lib/index.js` | 设置命名空间字符串常量，值由 settings-card 渲染出的卡片间接钉住 |
 | `LOOP_LESSONS_FILE` | `lib/loop-journal.js` | 文件名常量（`LESSONS.md`）；读它的 `readLessons` 有测试 |
+| `treeCapacityOf` | `lib/subagent-compat.js` | 薄适配器：读宿主 0.3+ 的 `capacityOf(caller)` 并归一；决策逻辑由 `parallel-gate.test.mjs` 覆盖，接线由 `spawn-tool.test.mjs` 的假宿主覆盖 |
+| `treeWorkPending` | `lib/subagent-compat.js` | 薄适配器：带短超时探测宿主 `waitForTreeWork(caller)` 是否仍在等待；当前尚无调用方，留给后续完成事件驱动唤醒接入 |
 | `WAKE_BANDS` | `lib/loop-policy.js` | 策略曲线参数，被 `adaptiveWake` 读取；行为由 loop-watchdog 间接钉住 |
 | `MAX_RENEWALS` | `lib/loop-policy.js` | 同上：续期次数上限 |
 | `RENEW_AT_RATIO` | `lib/loop-policy.js` | 同上：续期触发比例 |
@@ -165,7 +171,7 @@
 | `reapStalledWorkers` | `lib/watchdog.js` | 同上：回收卡住的 worker，需要真 worker 生命周期 |
 | `loopSnapshot` | `lib/watchdog.js` | 同上：把当前循环状态快照给路由；纯策略部分已由 loop-watchdog 覆盖 |
 
-为什么允许这 28 条存在：它们的共同点是**要么是常量，要么要真宿主才跑得动**。给常量写
+为什么允许这 30 条存在：它们的共同点是**要么是常量，要么要真宿主才跑得动**。给常量写
 一个「断言它等于自己」的测试只是凑数；给必须真定时器的函数写测试则会把 `tests/` 拖进
 `node_modules`，那正好毁掉这一层的第二条规矩。真正的欠账是「有独立逻辑却没人测」，
 这一张表就是为了让那种情况没地方躲。

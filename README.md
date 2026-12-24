@@ -47,7 +47,7 @@ bug 的链接检查器并重跑），以及整进程重启后恢复。评分结�
 - **为什么不用 `schedule.submit`。** 0.3.0-rc.4 的 `submit(id, candidate)` 是「向已有任务立即投递观测、不消耗排程」，要求先有常驻任务 id；看门狗的职责是排下一条一次性闹钟（`create` + `{ kind: 'after', after_seconds }`），因此继续用 reminder，`submit` 不参与调度。可观测性由只读的 `GET /supervisor/loop` 与 `loopSnapshot` 提供，不触发投递。
 - **唤醒摘要。** `lib/wake-digest.js` 把上次进展、待回答条数、连续空转轮数、存活 worker 数拼进提醒（最多 240 字符，超长截断加省略号并以「以 .agi/ 当前内容为准」提示）；worker 数读不到时整项省略，而不是写成 0。
 
-本仓库的单元测试（`tests/` 下 52 个 `.test.mjs`）当前 `npm test` 全绿：断言数、通过数、
+本仓库的单元测试（`tests/` 下 54 个 `.test.mjs`）当前 `npm test` 全绿：断言数、通过数、
 跳过数一律以 `npm test` 打印的汇总行为准，不在这里抄 —— 抄一次就多一个会过期的数字
 （`npm test` = `node --test tests/*.test.mjs`；两个跳过项是
 `tests/preset-rows.test.mjs` 里按 preset 行解析真实宿主运行时，只在设置了 `DSH_APP_ASAR`
@@ -1092,7 +1092,7 @@ blank 规则、写入者归属都由控制器负责），但不启动回合 —�
 | `scripts/sync-profile.mjs` | 把仓库同步到运行时**真正加载的两份拷贝**：profile 的 `node_modules/dsh-main-agent/`（宿主 `require` 这份）与 `~/.dsh/.agent-presets/main-agent/`（宿主启动时读这份 preset，`installPreset` 默认 `if-absent`，**已存在就永不覆盖**）。默认只诊断并列差异，`--apply` 才写、且先整目录备份。只同步其中一份，是「改完代码重启也没变化」的典型死法 |
 | `scripts/accept-worker.mjs` | `npm run accept -- <sessionId 或目录名> [备注]`：写 `.agi/subagents/<id>/archived.json`，把已验收的 worker 从 BRIEF 的「等用户验收」里摘掉，改显示 `ended/archived — 已验收归档` |
 | `scripts/inject-supervisor.mjs` | 命令行版的「跨模式」：把监督层写进 profile patch 的 preset 行快照（`--target <preset> --write` / `--dry-run` / `--revert`） |
-| `tests/` | 52 个 `node --test` 文件（全量 `npm test` 会打印实际的断言数）：preset 行与 patch 同步、settings 卡片、feed/stop 路由、跨模式叠加与文件改写、preset 开关状态（`pendingRestart` / `mounted`）、worker 模型策略、worker 验收（`checks.json` / `check_outcome`）、worker report 六态与 stage 分类、outbox 退避与同类保序、备份保留与 loop-state 清理、`prompts/*.md` 与 YAML 块标量的逐字节相等与写回幂等、install-spec、repair-profile 等 |
+| `tests/` | 54 个 `node --test` 文件（全量 `npm test` 会打印实际的断言数）：preset 行与 patch 同步、settings 卡片、feed/stop 路由、跨模式叠加与文件改写、preset 开关状态（`pendingRestart` / `mounted`）、worker 模型策略、worker 热切换与验收（`checks.json` / `check_outcome`）、worker report 六态与 stage 分类、outbox 退避与同类保序、备份保留与 loop-state 清理、`prompts/*.md` 与 YAML 块标量的逐字节相等与写回幂等、install-spec、repair-profile 等 |
 | `DESIGN.md` / `IMPLEMENTATION_PLAN.md` | 设计记录（Q1–Q23、A1–A6、S1–S4、N1–N23、G1）与 v2 计划 |
 
 ## 文档索引

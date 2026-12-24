@@ -30,6 +30,7 @@ function host({
   settings = { workerModels: ['runtime/current'], workerEfforts: {}, maxParallelWorkers: 3 },
   providerReady = true,
   generation = '0.2.1',
+  capacityOf = undefined,
 } = {}) {
   const activations = []
   const registered = []
@@ -58,6 +59,7 @@ function host({
     service.drainChildren = async () => {}
     service.listChildren = async () => children
   }
+  if (capacityOf !== undefined) service.capacityOf = capacityOf
   const ctx = {
     logger: { info() {}, warn() {}, error() {} },
     subagents: service,
@@ -452,5 +454,46 @@ test('名字不合法在派生之前就被拒，不消耗并行名额', async ()
       `${name} 应该被拒`,
     )
   }
+  assert.equal(activations.length, 0)
+})
+
+test('0.3 宿主池已满：在 startActivation 之前拒绝，插件预留槽不适用', async () => {
+  const { tool, activations } = await mountedSystem({
+    generation: '0.2.2',
+    settings: { workerModels: ['runtime/current'], workerEfforts: {}, maxParallelWorkers: 0, proactive: 'auto' },
+    capacityOf: () => ({ running: 8, limit: 8 }),
+  })
+  await assert.rejects(
+    () => call(tool, { description: 'x', prompt: 'x', model: 'runtime/current' }),
+    /宿主激活池已满：整棵 worker 树 8\/8/,
+  )
+  assert.equal(activations.length, 0, '拒绝发生在调用宿主 startActivation 之前')
+})
+
+test('0.3 宿主池有余量且插件未设上限：不被插件默认值挡住', async () => {
+  const { tool, activations } = await mountedSystem({
+    generation: '0.2.2',
+    children: [1, 2, 3, 4].map(n => ({ id: `busy-${n}`, mode: 'continuable', depth: 1 })),
+    running: id => (String(id).startsWith('busy-') ? { status: 'running' } : undefined),
+    settings: { workerModels: ['runtime/current'], workerEfforts: {}, maxParallelWorkers: 0, proactive: 'auto' },
+    capacityOf: () => ({ running: 4, limit: 8 }),
+  })
+  const result = await call(tool, { description: 'x', prompt: 'x', model: 'runtime/current' })
+  assert.equal(activations.length, 1)
+  assert.equal(result.kind, 'continuable')
+})
+
+test('0.3 插件上限比宿主更紧：仍按插件上限拒绝并说明宿主池还有空位', async () => {
+  const { tool, activations } = await mountedSystem({
+    generation: '0.2.2',
+    children: [{ id: 'busy-1', mode: 'continuable', depth: 1 }],
+    running: id => (id === 'busy-1' ? { status: 'running' } : undefined),
+    settings: { workerModels: ['runtime/current'], workerEfforts: {}, maxParallelWorkers: 1, proactive: 'auto' },
+    capacityOf: () => ({ running: 1, limit: 8 }),
+  })
+  await assert.rejects(
+    () => call(tool, { description: 'x', prompt: 'x', model: 'runtime/current' }),
+    /宿主树级池还有空位：1\/8/,
+  )
   assert.equal(activations.length, 0)
 })
