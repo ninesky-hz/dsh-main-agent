@@ -15,11 +15,15 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import {
+  ACCEPTANCE_FILE,
   EXPECT_FILE,
   MAX_EXPECT_ITEMS,
   MAX_EXPECT_TEXT,
+  hasExpectContract,
   parseDeclaredExpect,
+  readAcceptance,
   readExpect,
+  recordAcceptance,
   runChecks,
   verifyExpect,
   writeExpect,
@@ -247,4 +251,105 @@ test('runChecks 会把条目上的 expect 挂到结果上，覆盖判定才连�
       results,
     )
     assert.equal(verified.covered, 2, 'manual 不算覆盖，所以 e3 没被覆盖')
+  }))
+
+// ── 验收结论落盘（P2）：自述 ready 之外要有可复验的机器结论 ────────────────────
+
+const CONTRACT = JSON.stringify({
+  worker: 'w1',
+  declaredAt: '2026-11-01T00:00:00.000Z',
+  items: [
+    { id: 'e1', text: '构建通过' },
+    { id: 'e2', text: '测试通过' },
+  ],
+})
+const plantChecks = (cwd, sessionId, raw) => {
+  writeFileSync(join(cwd, '.agi', 'subagents', sessionId, 'checks.json'), raw, 'utf8')
+}
+
+test('验收结论：抽检不落盘，未全覆盖/有失败项判 fail，全通过才 pass', () =>
+  withDir(cwd => {
+    plantRaw(cwd, 'w1', CONTRACT)
+    plantChecks(cwd, 'w1', JSON.stringify([{ id: 'build', cmd: 'exit 0', expect: ['e1', 'e2'] }]))
+    assert.equal(ACCEPTANCE_FILE, 'acceptance.json')
+    assert.equal(hasExpectContract(cwd, 'w1'), true)
+    assert.equal(hasExpectContract(cwd, 'nobody'), false)
+    assert.equal(readAcceptance(cwd, 'w1').status, 'none')
+
+    // 带 only 的抽检：给出数字，但不写文件、不改变结论。
+    const sampled = recordAcceptance(cwd, 'w1', [{ id: 'build', status: 'pass', expect: ['e1', 'e2'] }], { partial: true })
+    assert.equal(sampled.recorded, false)
+    assert.equal(sampled.status, 'skipped')
+    assert.equal(sampled.ok, false)
+    assert.equal(readAcceptance(cwd, 'w1').status, 'none', '抽检不能产出验收结论')
+
+    // 只覆盖 e1：e2 被列为未覆盖，结论 fail 且落盘。
+    const partial = recordAcceptance(cwd, 'w1', [{ id: 'build', status: 'pass', expect: ['e1'] }])
+    assert.equal(partial.recorded, true)
+    assert.equal(partial.status, 'fail')
+    assert.equal(partial.covered, 1)
+    assert.deepEqual(partial.uncovered, [{ id: 'e2', text: '测试通过' }])
+    assert.equal(readAcceptance(cwd, 'w1').status, 'fail')
+    assert.equal(readAcceptance(cwd, 'w1').ok, false)
+
+    // 全覆盖但清单里另有一条失败项：仍然不算验收通过。
+    const withFailure = recordAcceptance(cwd, 'w1', [
+      { id: 'build', status: 'pass', expect: ['e1', 'e2'] },
+      { id: 'lint', status: 'fail' },
+    ])
+    assert.equal(withFailure.status, 'fail')
+    assert.deepEqual(withFailure.failedIds, ['lint'])
+
+    // 全覆盖 + 零失败：pass。
+    const pass = recordAcceptance(cwd, 'w1', [{ id: 'build', status: 'pass', expect: ['e1', 'e2'] }])
+    assert.equal(pass.status, 'pass')
+    assert.equal(pass.ok, true)
+    const stored = readAcceptance(cwd, 'w1')
+    assert.equal(stored.status, 'pass')
+    assert.equal(stored.ok, true)
+    assert.equal(stored.total, 2)
+    assert.equal(stored.covered, 2)
+  }))
+
+test('验收结论：清单或契约一改就 stale，坏文件 invalid，没有契约不落盘', () =>
+  withDir(cwd => {
+    plantRaw(cwd, 'w1', CONTRACT)
+    plantChecks(cwd, 'w1', JSON.stringify([{ id: 'build', cmd: 'exit 0', expect: ['e1', 'e2'] }]))
+    const all = [{ id: 'build', status: 'pass', expect: ['e1', 'e2'] }]
+    assert.equal(recordAcceptance(cwd, 'w1', all).status, 'pass')
+
+    // worker 事后改 checks.json（比如加了一条 expect 链接）：旧结论作废。
+    plantChecks(cwd, 'w1', JSON.stringify([{ id: 'build', cmd: 'exit 0', expect: ['e1', 'e2'] }, { id: 'extra', cmd: 'exit 0' }]))
+    const staleByChecks = readAcceptance(cwd, 'w1')
+    assert.equal(staleByChecks.status, 'stale')
+    assert.equal(staleByChecks.ok, false)
+
+    // 重跑通过后再改 expect.json：同样作废。
+    assert.equal(recordAcceptance(cwd, 'w1', all).status, 'pass')
+    writeFileSync(join(cwd, '.agi', 'subagents', 'w1', EXPECT_FILE), CONTRACT.replace('测试通过', '测试全绿'), 'utf8')
+    assert.equal(readAcceptance(cwd, 'w1').status, 'stale')
+
+    // acceptance.json 坏掉：invalid，绝不当成通过。
+    writeFileSync(join(cwd, '.agi', 'subagents', 'w1', ACCEPTANCE_FILE), '{ oops', 'utf8')
+    assert.equal(readAcceptance(cwd, 'w1').status, 'invalid')
+    assert.equal(readAcceptance(cwd, 'w1').ok, false)
+
+    // 没有 expect.json 的 worker：不产生验收结论。
+    mkdirSync(join(cwd, '.agi', 'subagents', 'plain'), { recursive: true })
+    plantChecks(cwd, 'plain', '[]')
+    const skipped = recordAcceptance(cwd, 'plain', all)
+    assert.equal(skipped.recorded, false)
+    assert.equal(skipped.status, 'skipped')
+    assert.equal(readAcceptance(cwd, 'plain').status, 'none')
+  }))
+
+test('验收结论：契约坏了也要落一份 fail，不能静默退化成「没契约」', () =>
+  withDir(cwd => {
+    plantRaw(cwd, 'broken', '{ oops')
+    plantChecks(cwd, 'broken', '[]')
+    assert.equal(hasExpectContract(cwd, 'broken'), true)
+    const verdict = recordAcceptance(cwd, 'broken', [])
+    assert.equal(verdict.status, 'fail')
+    assert.equal(verdict.declared, false)
+    assert.equal(readAcceptance(cwd, 'broken').status, 'fail')
   }))

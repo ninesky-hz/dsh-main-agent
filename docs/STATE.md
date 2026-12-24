@@ -22,6 +22,7 @@
 | `.agi/subagents/<id>/archived.json` | `lib/report.js` | `lib/report.js`、`lib/loop-journal.js` | Lead 验收记录，`archiveWorker` 写；它把 `person/review` 压成「已验收归档」。 |
 | `.agi/subagents/<id>/checks.json` | —（worker 自己写） | `lib/checks.js`、`lib/checks-tool.js` | 验收清单；插件只跑、只读。 |
 | `.agi/subagents/<id>/expect.json` | `lib/checks.js`（`writeExpect`） | `lib/checks-tool.js`、`lib/loop-journal.js`、`lib/spawn.js` | 派发时由 Lead 写下、worker 只读：验收标准在这一刻就固定，worker 改不了它。整份覆盖写，写者只有 spawn 的一次派发。 |
+| `.agi/subagents/<id>/acceptance.json` | `lib/checks.js`（`recordAcceptance`） | `lib/checks.js`（`readAcceptance`）、`lib/loop-journal.js`、`lib/report.js` | `check_outcome` 完整核对（不带 `only`）后写下的验收结论：通过判据、覆盖明细、失败项，以及当时 checks.json + expect.json 的指纹。任一文件之后被改动，指纹对不上即 stale，旧结论自动失效；归档与 `ready` 阶段分类都只认仍有效且通过的结论。 |
 
 ## 非插件写（插件只读）
 

@@ -136,6 +136,7 @@ test('STATE.md: 关键状态文件一个都不能漏登记', () => {
     'outcome.md',
     'report.json',
     'archived.json',
+    'acceptance.json',
     'checks.json',
     'config.json',
   ]

@@ -18,6 +18,7 @@ import { register } from 'node:module'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { readAcceptance } from '../lib/checks.js'
 
 register('./harness-stub-loader.js', import.meta.url)
 
@@ -164,6 +165,48 @@ test('验收契约：未覆盖的 eN 必须被点名', () => withWorkspace(async
   const text = renderText(definition, value)
   assert.match(text, /1\/2 条被通过的检查覆盖/)
   assert.match(text, /e2: 文档存在（无对应检查）/, '未覆盖的验收必须显式列为「无对应检查」')
+}))
+
+test('验收契约：完整核对落盘 acceptance.json，only 抽检不覆写，改清单后失效', () => withWorkspace(async dir => {
+  const target = join(dir, '.agi', 'subagents', 'ralph')
+  mkdirSync(target, { recursive: true })
+  const checksPath = join(target, 'checks.json')
+  writeFileSync(checksPath, JSON.stringify([{ id: 'build', cmd: 'exit 0', expect: ['e1'] }]), 'utf8')
+  writeFileSync(join(target, 'expect.json'), JSON.stringify({
+    worker: 'ralph',
+    declaredAt: '2026-11-01T00:00:00.000Z',
+    items: [{ id: 'e1', text: '跑通构建' }],
+  }), 'utf8')
+
+  const definition = tool()
+  await definition.execute({ session_id: 'ralph' }, exec(dir))
+  const passed = readAcceptance(dir, 'ralph')
+  assert.equal(passed.status, 'pass')
+  assert.equal(passed.ok, true)
+  assert.equal(passed.covered, 1)
+
+  // worker 事后往清单里加了一条必挂的检查：指纹变了，旧结论立刻失效。
+  writeFileSync(checksPath, JSON.stringify([
+    { id: 'build', cmd: 'exit 0', expect: ['e1'] },
+    { id: 'broken', cmd: 'exit 1' },
+  ]), 'utf8')
+  assert.equal(readAcceptance(dir, 'ralph').status, 'stale')
+
+  // only 抽检只跑 build（通过），但不得写入新结论。
+  const sampled = await definition.execute({ session_id: 'ralph', only: 'build' }, exec(dir))
+  assertSchemaConformant(definition, sampled)
+  assert.equal(sampled.passed, 1)
+  assert.equal(sampled.failed, 0)
+  assert.equal(readAcceptance(dir, 'ralph').status, 'stale', '抽检不能把 stale 洗成 pass')
+
+  // 完整核对：broken 挂了，结论 fail。
+  const full = await definition.execute({ session_id: 'ralph' }, exec(dir))
+  assertSchemaConformant(definition, full)
+  assert.deepEqual(full.failedIds, ['broken'])
+  const failed = readAcceptance(dir, 'ralph')
+  assert.equal(failed.status, 'fail')
+  assert.equal(failed.ok, false)
+  assert.deepEqual(failed.failedIds, ['broken'])
 }))
 
 test('验收契约：expect.json 坏了要如实报错，不能当成「没声明」', () => withWorkspace(async dir => {

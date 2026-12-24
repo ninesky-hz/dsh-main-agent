@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 
+import { recordAcceptance } from '../lib/checks.js'
 import {
   appendLoopEvent,
   briefPathFor,
@@ -582,3 +583,39 @@ test('renderWorkerLines: 调用方显式给的 expect 判定优先于目录扫',
   }
 })
 
+test('renderWorkerLines: 有契约的 ready 必须等机器验收 pass 才显示 person/review', () => {
+  const { dir, cleanup } = workspace()
+  try {
+    plantExpect(dir, 'aaaa1111')
+    const workers = [{ id: 'aaaa1111', running: true, known: true, report: { state: 'ready' } }]
+
+    // 只有自述 ready：还没完整核对契约。
+    const pending = workerLine(dir, workers)
+    assert.match(pending, /acceptance\/pending/)
+    assert.doesNotMatch(pending, /person\/review/, '自述完成不能直接进「等用户验收」')
+
+    // 完整核对通过 → 才进入等人验收。
+    recordAcceptance(dir, 'aaaa1111', [{ id: 'check', status: 'pass', expect: ['e1'] }])
+    const passed = workerLine(dir, workers)
+    assert.match(passed, /person\/review/)
+    assert.doesNotMatch(passed, /acceptance\//)
+
+    // 核对失败 → 打回返工。
+    recordAcceptance(dir, 'aaaa1111', [{ id: 'check', status: 'fail' }])
+    assert.match(workerLine(dir, workers), /acceptance\/failed/)
+
+    // 再次通过后契约被改：旧结论 stale，不能继续显示待人验收。
+    recordAcceptance(dir, 'aaaa1111', [{ id: 'check', status: 'pass', expect: ['e1'] }])
+    const expectPath = join(dir, '.agi', 'subagents', 'aaaa1111', 'expect.json')
+    writeFileSync(expectPath, readFileSync(expectPath, 'utf8').replace('跑通', '跑通全部'), 'utf8')
+    assert.match(workerLine(dir, workers), /acceptance\/stale/)
+
+    // 调用方显式给了结论时以它为准（不再回头读目录）。
+    const explicit = workerLine(dir, [
+      { id: 'aaaa1111', running: true, known: true, report: { state: 'ready' }, acceptance: { status: 'pass' } },
+    ])
+    assert.match(explicit, /person\/review/)
+  } finally {
+    cleanup()
+  }
+})

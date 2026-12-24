@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import { recordAcceptance } from '../lib/checks.js'
 import {
   ARCHIVE_FILE,
   archiveWorker,
@@ -334,6 +335,68 @@ test('archiveWorker：目录不存在时返 ok:false 并且绝不抛', () => {
     assert.equal(archiveWorker(cwd, '', 'x').ok, false)
   } finally {
     rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('archiveWorker：有验收契约时必须机器核对通过，未核对/失败/stale 都拒绝归档', () => {
+  const { cwd, cleanup } = fixture({
+    'outcome.md': '<!-- report: ready -->\n',
+    'expect.json': JSON.stringify({ worker: AGENT, declaredAt: '2026-11-01T00:00:00.000Z', items: [{ id: 'e1', text: '跑通' }] }),
+    'checks.json': JSON.stringify([{ id: 'build', cmd: 'exit 0', expect: ['e1'] }]),
+  })
+  try {
+    // 只有 worker 自述 ready：没有 acceptance.json，拒绝并说明怎么放行。
+    const none = archiveWorker(cwd, AGENT, 'Lead 已核验')
+    assert.equal(none.ok, false)
+    assert.match(none.error, /不能凭自述归档/)
+    assert.match(none.error, /还没跑过完整验收/)
+    assert.match(none.error, /--force/)
+    assert.equal(isArchived(cwd, AGENT), false)
+
+    // 完整核对失败：拒绝。
+    recordAcceptance(cwd, AGENT, [{ id: 'build', status: 'fail' }])
+    const failed = archiveWorker(cwd, AGENT, 'Lead 已核验')
+    assert.equal(failed.ok, false)
+    assert.match(failed.error, /验收未通过/)
+    assert.equal(isArchived(cwd, AGENT), false)
+
+    // 核对通过后可归档，记录里带着结论摘要。
+    recordAcceptance(cwd, AGENT, [{ id: 'build', status: 'pass', expect: ['e1'] }])
+    const passed = archiveWorker(cwd, AGENT, 'Lead 已核验')
+    assert.equal(passed.ok, true)
+    assert.equal(passed.record.acceptance.ok, true)
+    assert.equal(passed.record.acceptance.status, 'pass')
+    assert.equal(passed.record.acceptance.total, 1)
+    assert.equal(passed.record.acceptance.covered, 1)
+    assert.equal(passed.record.acceptance.forced, false)
+    assert.equal(isArchived(cwd, AGENT), true)
+
+    // 归档后清单又被改了：已有归档事实不撤销，但再次走验收会被指出结论过期。
+    const dir = join(cwd, '.agi', 'subagents', AGENT)
+    writeFileSync(join(dir, 'checks.json'), JSON.stringify([{ id: 'build', cmd: 'exit 0' }, { id: 'more', cmd: 'exit 0' }]), 'utf8')
+    const stale = archiveWorker(cwd, AGENT, '换了备注')
+    assert.equal(stale.ok, false)
+    assert.match(stale.error, /旧结论已失效/)
+  } finally {
+    cleanup()
+  }
+})
+
+test('archiveWorker：--force 人工放行能归档，但记录里留 forced 痕迹', () => {
+  const { cwd, cleanup } = fixture({
+    'outcome.md': '<!-- report: ready -->\n',
+    'expect.json': JSON.stringify({ worker: AGENT, declaredAt: '2026-11-01T00:00:00.000Z', items: [{ id: 'e1', text: '跑通' }] }),
+    'checks.json': JSON.stringify([{ id: 'build', cmd: 'exit 0', expect: ['e1'] }]),
+  })
+  try {
+    const forced = archiveWorker(cwd, AGENT, '人工确认可放行', { force: true })
+    assert.equal(forced.ok, true)
+    assert.equal(forced.record.acceptance.status, 'none')
+    assert.equal(forced.record.acceptance.ok, false)
+    assert.equal(forced.record.acceptance.forced, true)
+    assert.equal(isArchived(cwd, AGENT), true)
+  } finally {
+    cleanup()
   }
 })
 

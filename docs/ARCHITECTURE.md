@@ -29,7 +29,7 @@
 
 ## 模块表
 
-`lib/` 有 31 个文件、234 处 `export` 声明（去重后 215 个不同名字）。「被谁用」只算
+`lib/` 有 31 个文件、238 处 `export` 声明（去重后 219 个不同名字）。「被谁用」只算
 真实的 `import` 方与 preset 挂载行 —— 一个都没有的那几个是宿主入口，宿主不是通过
 `import` 进来的。
 
@@ -37,8 +37,8 @@
 | --- | --- | --- | --- |
 | `agents-compat.js` | `ctx.agents` 两代适配：顶层 agent 用 `roots()`（0.2.1–rc.2）或 `list()` 过滤（rc.3 起没有 `roots`），读不到就返回空数组 | `listRootAgents` `isRootAgent` `isRootExecution` | `lib/goal.js` |
 | `authority.js` | 每次派生记一条权威凭证：human-direct / rule / assumed，以及它的判据 | `deriveAuthority` `allowsAutoDerive` `recordAuthority` `AUTHORITY_KINDS` | `lib/spawn.js` |
-| `checks-tool.js` | `check_outcome` 工具壳：把 checks.json 的每条断言跑成可读报告 | `apply` `name` `inject` | preset 行 `dsh-main-agent/checks` |
-| `checks.js` | checks.json 的读取 / 执行 / expect 覆盖判定（纯逻辑，无宿主依赖） | `readChecks` `runChecks` `verifyExpect` `readExpect` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/spawn.js` |
+| `checks-tool.js` | `check_outcome` 工具壳：把 checks.json 的每条断言跑成可读报告；不带 `only` 的完整核对把结论写进 `acceptance.json` | `apply` `name` `inject` | preset 行 `dsh-main-agent/checks` |
+| `checks.js` | checks.json 的读取 / 执行 / expect 覆盖判定，以及验收结论（`acceptance.json`）的落盘、读回与指纹失效（纯逻辑，无宿主依赖） | `readChecks` `runChecks` `verifyExpect` `readExpect` `recordAcceptance` `readAcceptance` `hasExpectContract` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/report.js` `lib/spawn.js` |
 | `client.js` | 浏览器半：Feed 视图渲染，不参与任何构建步骤 | （无导出） | 宿主按 package.json 的 client 入口加载 |
 | `control.js` | `send_message` / `interrupt_agent`：把人工干预插到 worker 的下一步 | `apply` `name` `inject` | preset 行 `dsh-main-agent/control` |
 | `cordis-compat.js` | Cordis 4.1/4.2 根上下文适配：`ctx.root` 与 `Context.root` 符号两代取根 | `getContextRoot` | `lib/index.js` `lib/spawn.js` |
@@ -52,13 +52,13 @@
 | `outbox.js` | 待投递持久队列：退避、去重、失败记账 | `enqueue` `dueEntries` `markDelivered` `renderOutboxNotice` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js` |
 | `parallel-gate.js` | 并发闸门的纯决策：0.3+ 宿主树级激活池是最终约束，插件上限只在显式配置得更紧时补闸；预留的人类槽位不越过宿主池 | `planParallelGate` `describeParallelPolicy` | `lib/spawn.js` |
 | `preset-files.js` | 没有 loader 行的 preset 走文件改写，并留 `.supervisor.bak` 以便回滚 | `applySupervisorToFile` `stripSupervisorFromFile` `presetFile` `hasSupervisorBackup` | `lib/index.js` |
-| `report.js` | worker report 六态（progress / waiting / ready / blocked / failed / dropped）的读取与归档 | `readReport` `describeReport` `collectReports` `archiveWorker` | `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js`；`scripts/accept-worker.mjs` |
+| `report.js` | worker report 六态（progress / waiting / ready / blocked / failed / dropped）的读取与归档；归档前校验验收契约已有有效通过结论（`--force` 人工放行会留痕） | `readReport` `describeReport` `collectReports` `archiveWorker` | `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js`；`scripts/accept-worker.mjs` |
 | `schedule-fold.js` | schedule / change 事件的本地折叠：把一串变更读成当前排程 | `foldScheduleEvents` `ScheduleLogError` | `lib/index.js` `lib/watchdog.js` |
 | `schedule-compat.js` | 宿主 `schedule` 服务两代接口的适配：建提醒、按会话列提醒、撤提醒 | `ensureReminder` `ensureReminderRemoved` `listSessionReminders` | `lib/watchdog.js` |
 | `session-events.js` | 跨宿主版本读 Session 事件；读不到就 fail-open | `sessionEvents` `sessionInheritedEventCount` | `lib/full-stop.js` `lib/goal.js` `lib/index.js` `lib/settlement.js` `lib/watchdog.js` |
 | `settlement.js` | 收敛消息富化：worker 停下来的那一句该说什么 | `enrichSettlementMessages` `installSettlementDiagnostics` `terminalFailureAt` | `lib/spawn.js` |
 | `spawn.js` | settings 守卫下的 `subagent` 工具：模型白名单、并发上限、后台 job | `apply` `name` `inject` `Config` | preset 行 `dsh-main-agent/spawn` |
-| `stage.js` | worker stage 分类（first-match-wins）与标签渲染 | `workerStage` `renderStageLabel` `canRetry` | `lib/loop-journal.js` |
+| `stage.js` | worker stage 分类（first-match-wins）与标签渲染；有验收契约时 `ready` 需机器核对 `pass` 才进 `person/review`，否则判 `acceptance/failed|stale|pending` | `workerStage` `renderStageLabel` `canRetry` | `lib/loop-journal.js` |
 | `subagent-compat.js` | `ctx.subagents` 的单一接缝 + 能力探针：0.2.1（嵌套 request / listChildren）与 0.2.2（扁平 spec / listDescendants）同时适配 | `startWorker` `drainWorkers` `listChildrenOf` `listDescendantsOf` `resolveSubagentGeneration` `subagentCompatible` `missingSubagentMethods` | `lib/index.js` `lib/spawn.js` `lib/watchdog.js` `lib/list-agents.js` |
 | `supervise.js` | 监督层人格的纯函数改写：compose / strip / sync / remount | `composeSupervisorPersona` `stripSupervisorLayer` `syncSupervisedLayer` `remountPreset` | `lib/index.js` `lib/preset-files.js`；`scripts/verify-persona-compose.mjs` |
 | `switch-model.js` | `switch_worker_model` 工具：经 0.3.0+ 宿主 `selectModel` 给自己树里的 worker 热切换后续模型（不追加消息、不打断当前回合）；白名单与推理强度政策与 `subagent` 共用 | `apply` `name` `inject` `SWITCH_MODEL_TOOL` | preset 行 `dsh-main-agent/switch-model` |

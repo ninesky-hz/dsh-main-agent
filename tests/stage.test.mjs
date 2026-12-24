@@ -82,6 +82,30 @@ test('3. ready → person/review', () => {
   )
 })
 
+test('3b. ready 带验收契约：只有机器核对 pass 才进 person/review', () => {
+  const ready = (acceptance) => workerStage({ report: { state: 'ready' }, running: true, acceptance })
+  assert.deepEqual(ready({ status: 'pass' }), { stage: 'person', action: 'review' })
+  assert.deepEqual(ready({ status: 'fail' }), { stage: 'acceptance', action: 'failed' })
+  assert.deepEqual(ready({ status: 'stale' }), { stage: 'acceptance', action: 'stale' })
+  assert.deepEqual(ready({ status: 'none' }), { stage: 'acceptance', action: 'pending' })
+  assert.deepEqual(ready({ status: 'invalid' }), { stage: 'acceptance', action: 'pending' })
+
+  // 契约门禁只拦自述 ready；已经收尾/归档/明确受阻的 worker 照旧。
+  assert.deepEqual(
+    workerStage({ report: { state: 'ready' }, running: true, archived: true, acceptance: { status: 'fail' } }),
+    { stage: 'ended', action: 'archived' },
+  )
+  assert.deepEqual(
+    workerStage({ report: { state: 'blocked' }, running: true, acceptance: { status: 'fail' } }),
+    { stage: 'person', action: 'blocked' },
+  )
+
+  // 每一档都有说清「等谁/做什么」的中文标签。
+  assert.match(renderStageLabel({ stage: 'acceptance', action: 'failed' }), /验收未通过/)
+  assert.match(renderStageLabel({ stage: 'acceptance', action: 'stale' }), /重跑 check_outcome/)
+  assert.match(renderStageLabel({ stage: 'acceptance', action: 'pending' }), /先跑 check_outcome/)
+})
+
 test('4. blocked / failed → person/<state>', () => {
   assert.deepEqual(workerStage({ report: { state: 'blocked' }, running: true }), { stage: 'person', action: 'blocked' })
   assert.deepEqual(workerStage({ report: { state: 'failed' }, running: true }), { stage: 'person', action: 'failed' })
