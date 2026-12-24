@@ -20,7 +20,7 @@ function findElement(node, predicate) {
   return undefined
 }
 
-async function renderSettingsCard(value, catalog = 'ok', presets = null) {
+async function renderSettingsCard(value, catalog = 'ok', presets = null, hostPoolLimit = undefined) {
   const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
   const state = []
   let hook = 0
@@ -46,6 +46,15 @@ async function renderSettingsCard(value, catalog = 'ok', presets = null) {
     if (url === '/supervisor/presets') {
       if (presets === null) throw new Error('no preset stub')
       return { ok: true, json: async () => ({ presets }) }
+    }
+    if (url === '/supervisor/health') {
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          subagents: hostPoolLimit === undefined ? {} : { hostPoolLimit },
+        }),
+      }
     }
     assert.equal(url, '/supervisor/models')
     // 'pending' models a slow catalog: the request never settles, so the card
@@ -277,3 +286,15 @@ test('the page reads as three divided sections, and a mode row is a whole clicka
   assert.equal(addButton.props.style.height, 28)
 })
 
+test('Settings shows the live host activation-pool limit next to the plugin gate', async () => {
+  const tree = await renderSettingsCard({}, 'ok', null, 6)
+  // NumberRow 是函数组件，假 React 不展开它 —— 断言它收到的 hint 文案。
+  assert.ok(findElement(tree, node => typeof node?.props?.hint === 'string'
+    && node.props.label === '最大并行 worker 数'
+    && node.props.hint.includes('宿主当前激活池上限：6')),
+  '读到宿主上限时提示应写出实际数字')
+  // 没有该字段（旧宿主）时不能凭空编一个上限。
+  const legacy = await renderSettingsCard({})
+  assert.ok(findElement(legacy, node => typeof node?.props?.hint === 'string'
+    && node.props.hint.includes('0 = 不设（默认）') && !node.props.hint.includes('宿主当前激活池上限')))
+})

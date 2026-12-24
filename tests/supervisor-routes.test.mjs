@@ -713,3 +713,13 @@ test('a workspace without .agi is still 404 and carries no etag', () => {
   assert.equal(missing.res.headers.etag, undefined)
 })
 
+
+test('health publishes the live host activation-pool limit and omits it on legacy hosts', () => {
+  const modern = recorder()
+  healthHandler({ subagents: { ...compatibleService(), maxActiveSubagents: 6 } }, modern.req, modern.res)
+  assert.equal(modern.read().body.subagents.hostPoolLimit, 6)
+
+  const legacy = recorder()
+  healthHandler({ subagents: compatibleService() }, legacy.req, legacy.res)
+  assert.equal(legacy.read().body.subagents.hostPoolLimit, undefined)
+})
