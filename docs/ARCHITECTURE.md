@@ -2,11 +2,11 @@
 
 这个仓库只有三种东西，各自的规矩完全不同：
 
-- **`lib/`（31 个文件）** —— 纯逻辑 + 宿主接线。能被纯函数写完的就不碰宿主（唤醒策略、
+- **`lib/`（35 个文件）** —— 纯逻辑 + 宿主接线。能被纯函数写完的就不碰宿主（唤醒策略、
   目标续行判据、命名规则、模型策略都在这一侧），剩下的薄薄一层只做 `ctx` 接线：
   装 preset、挂 `/supervisor/*` 路由、把工具注册进 0.2.x 的 `ctx.subagents` 接缝。
   这条分界线是刻意的：宿主 API 会随版本变，而纯函数不会。
-- **`tests/`（57 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
+- **`tests/`（58 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
   `node_modules` 也能跑**。所以 `npm test` 在一台刚克隆的空机器上就是全部真话，
   不存在「装完依赖才知道坏没坏」。唯一一个非 `.test.mjs` 的 `harness-stub-loader.js`
   是给 `--import` 用的宿主 stub。
@@ -29,7 +29,7 @@
 
 ## 模块表
 
-`lib/` 有 34 个文件、262 处 `export` 声明（去重后 243 个不同名字）。「被谁用」只算
+`lib/` 有 35 个文件、263 处 `export` 声明（去重后 244 个不同名字）。「被谁用」只算
 真实的 `import` 方与 preset 挂载行 —— 一个都没有的那几个是宿主入口，宿主不是通过
 `import` 进来的。
 
@@ -54,6 +54,7 @@
 | `metrics.js` | 自我量化（P1）：从宿主 usage 事件与验收结论记录 token/耗时/通过率，轮转 metrics.jsonl，按模型路由汇总给 BRIEF | `normalizeUsage` `recordMetric` `readMetrics` `registerWorker` `observeSessionEvent` `noteAcceptanceMetric` `summarizeMetrics` `formatMetricsDigest` `resetMetricsMemory` | `lib/spawn.js` `lib/watchdog.js` |
 | `outbox.js` | 待投递持久队列：退避、去重、失败记账 | `enqueue` `dueEntries` `markDelivered` `renderOutboxNotice` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js` |
 | `parallel-gate.js` | 并发闸门的纯决策：0.3+ 宿主树级激活池是最终约束，插件上限只在显式配置得更紧时补闸；预留的人类槽位不越过宿主池 | `planParallelGate` `describeParallelPolicy` | `lib/spawn.js` |
+| `private-dir.js` | 插件自有状态目录权限（0.4.0-rc.2）：POSIX 上把 `.agi` 及插件目录链收紧到 0700，老工作区也生效；Windows 保持默认 ACL，符号链接不追权限 | `ensurePrivateDir` | `lib/authority.js` `lib/checks.js` `lib/goal.js` `lib/lessons.js` `lib/loop-journal.js` `lib/metrics.js` `lib/outbox.js` `lib/report.js` `lib/spawn.js` |
 | `preset-files.js` | 没有 loader 行的 preset 走文件改写，并留 `.supervisor.bak` 以便回滚 | `applySupervisorToFile` `stripSupervisorFromFile` `presetFile` `hasSupervisorBackup` | `lib/index.js` |
 | `report.js` | worker report 六态（progress / waiting / ready / blocked / failed / dropped）的读取与归档；归档前校验验收契约已有有效通过结论（`--force` 人工放行会留痕） | `readReport` `describeReport` `collectReports` `archiveWorker` | `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js`；`scripts/accept-worker.mjs` |
 | `schedule-fold.js` | schedule / change 事件的本地折叠：把一串变更读成当前排程 | `foldScheduleEvents` `ScheduleLogError` | `lib/index.js` `lib/watchdog.js` |
@@ -74,7 +75,7 @@
 
 ## 测试表
 
-57 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
+58 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
 宿主 stub，不是测试。一行一个文件，写清它到底守什么 —— 一个测试文件如果说不出一句
 「它守的是什么」，那它就不是测试。
 
@@ -110,6 +111,7 @@
 | `preset-patch.test.mjs` | `presets/main-agent.patch.yml` 的声明行与生成物一致 |
 | `preset-rows.test.mjs` | preset 每一行都指向真实存在的宿主包与工具 |
 | `preset-status.test.mjs` | `/supervisor/presets` 的开关字段与序列化 |
+| `private-dir.test.mjs` | 内部状态目录权限：递归创建、老 `.agi` 目录链收紧到 0700、符号链接不追权限、`writeExpect` 落盘同步收紧父链（Windows 仅验证创建） |
 | `prompt-contract.test.mjs` | 占位符契约：md ↔ patch 块标量的占位符集合相等、`{{model}}` 活着 |
 | `prompts.test.mjs` | prompt 外置与版本：md 与 YAML 块标量逐字节相等、revision 盖章、CHANGELOG 恒一行 |
 | `recovery-note.test.mjs` | 重启恢复 note：上一轮怎么停的、这一轮从哪继续 |

@@ -223,7 +223,7 @@ test('every preset row resolves against the packaged DSH runtime', { skip: RUNTI
 
 test(
   'every enabled preset row resolves in an external DSH node_modules tree when DSH_RUNTIME_DIR is set',
-  { skip: process.env.DSH_RUNTIME_DIR ? false : 'set DSH_RUNTIME_DIR to a DSH node_modules tree (e.g. a 0.4.0-rc.1 install)' },
+  { skip: process.env.DSH_RUNTIME_DIR ? false : 'set DSH_RUNTIME_DIR to a DSH node_modules tree (e.g. a 0.4.0-rc.2 install)' },
   () => {
     const modules = process.env.DSH_RUNTIME_DIR
     const unresolved = []

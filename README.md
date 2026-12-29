@@ -8,7 +8,7 @@
 停滞检测、派生预算），不另起一套调度器。本仓库**就是一个可安装的 dsh 插件包**：
 一条命令即可把整套配置装到任何运行 dsh 的机器上。
 
-当前版本 **0.25.0**。零依赖（`dependencies` 为空），`yaml` 按需从宿主
+当前版本 **0.25.1**。零依赖（`dependencies` 为空），`yaml` 按需从宿主
 `node_modules` 解析，拿不到时相关能力降级而不是让插件加载失败。
 
 在 `glm-5.3`（Z.AI）上做过端到端实测（**0.10.x 时代**的记录，之后的跨模式与
@@ -42,6 +42,8 @@ bug 的链接检查器并重跑），以及整进程重启后恢复。评分结�
 
 对 **dsh 0.4.0-rc.1** 的适配（0.25.0）：peer 区间放宽到 `>=0.3.0-rc.4 <0.5.0`（`dsh-subagent` 为 `>=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.4 <0.5.0`）；preset 移除该版本已删除的 `workflow` / `ralph` 整套行与 `isolate.workflowEngine`，人格里的 RALPH 段改写为用 `subagent` 冷启动派生的 FRESH-AGENT；全停删提醒优先走新宿主 `schedule.edit({ id, action: 'delete' })`，旧宿主回退 `delete`；BRIEF 增加宿主激活槽位与模型自评，并把自动验收、token / 耗时指标与去重后的 LESSONS 接入巡检。未提交前的验证：在装好的 0.4.0-rc.1 运行时上 `probe-host-seams` 6/6 通过，隔离 `DSH_HOME` 真实启动后 `/supervisor/loop` 返回 200；全量 `node --test tests/*.test.mjs` 671 通过 / 0 失败 / 3 跳过。
 
+**0.4.0-rc.2：运行时接口零变化，内部状态目录权限收紧（0.25.1）。** rc.1 ↔ rc.2 安装树逐文件比对：相关运行时包的导出 / 原型 / 静态成员没有差异，变化集中在宿主自己的界面修复、CUA 二进制与版本构建号；rc.2 唯一的升级指南变更是 POSIX 上 `write` / `apply_patch` 与 `ctx.fs.writeText` 新建文本文件由 `0600` 改为 `0644`。插件不靠 `ctx.fs` 写内部文件，但自己经 `node:fs` 写 `.agi` 下的验收契约、遥测、BRIEF、outbox、GOAL 与日志同样会受 umask 影响，因此在 `lib/private-dir.js` 新增 `ensurePrivateDir()`：POSIX 上把 `.agi` 及其下插件自有的状态目录链收紧到 `0700`（新建与已有老目录都处理；跳过符号链接本身，避免 `chmod` 抓到链接目标；Windows 保持默认 ACL），`authority` / `checks` / `goal` / `lessons` / `loop-journal` / `metrics` / `outbox` / `report` / `spawn` 的写入点全部接入。rc.2 安装树上 `probe-host-seams` 6/6 通过；针对 rc.2 运行时跑全量 `node --test tests/*.test.mjs`：678 项、673 通过、0 失败、5 跳过（2 项需 `DSH_APP_ASAR`，3 项仅 POSIX 的权限断言在当前 Windows 机器上跳过）。
+
 ### 与宿主会话状态、时间线与 todo 工具的分工（0.3.0-rc.4）
 
 - **会话状态 / 时间线 / 侧栏：明确不接入。** 不注册官方时间线写入口，不往会话列表注入新侧栏项；监督动态只作为会话视图环里的独立标签页（`conversation.view`），读 `.agi/` 的持久文件并沿用自有的 5 秒轮询 / ETag。理由：官方状态与时间线是模型步骤投影，监督真正需要的是跨轮、跨重启的验收证据（`outcome.md`、`progress.jsonl`、`check_outcome`），二者语义不同；宿主 UI 契约在 0.3 仍变动，强接会把插件升级绑死在内部组件上。
@@ -49,7 +51,7 @@ bug 的链接检查器并重跑），以及整进程重启后恢复。评分结�
 - **为什么不用 `schedule.submit`。** 0.3.0-rc.4 的 `submit(id, candidate)` 是「向已有任务立即投递观测、不消耗排程」，要求先有常驻任务 id；看门狗的职责是排下一条一次性闹钟（`create` + `{ kind: 'after', after_seconds }`），因此继续用 reminder，`submit` 不参与调度。可观测性由只读的 `GET /supervisor/loop` 与 `loopSnapshot` 提供，不触发投递。
 - **唤醒摘要。** `lib/wake-digest.js` 把上次进展、待回答条数、连续空转轮数、存活 worker 数拼进提醒（最多 240 字符，超长截断加省略号并以「以 .agi/ 当前内容为准」提示）；worker 数读不到时整项省略，而不是写成 0。
 
-本仓库的单元测试（`tests/` 下 57 个 `.test.mjs`）当前 `npm test` 全绿：断言数、通过数、
+本仓库的单元测试（`tests/` 下 58 个 `.test.mjs`）当前 `npm test` 全绿：断言数、通过数、
 跳过数一律以 `npm test` 打印的汇总行为准，不在这里抄 —— 抄一次就多一个会过期的数字
 （`npm test` = `node --test tests/*.test.mjs`；两个跳过项是
 `tests/preset-rows.test.mjs` 里按 preset 行解析真实宿主运行时，只在设置了 `DSH_APP_ASAR`
@@ -252,6 +254,7 @@ node scripts/probe-host-model-selection.mjs "<装有 0.2.2 宿主包的目录>"
 | 0.23.8 | 核对 **dsh 0.3.0-rc.5**，结论：无需改代码，peer 区间 `>=0.3.0-rc.4 <0.4.0` 已覆盖 rc.5。rc.4 ↔ rc.5 逐文件 sha256：实质改动仅在 `dsh-tool-pwsh`（`description` 变可选）与各客户端 bundle 的版本号/构建戳，不触及本插件接口；`dsh-subagent` / `dsh-schedule` / `dsh-goal` / `dsh-tools` / `dsh-session` / `dsh-llm` / `dsh-client-ui-slots` 运行时 JS 逐字节全等。`probe-host-seams` 6/6；隔离 `DSH_HOME` 真启动 rc.5 宿主，插件激活无报错，`/supervisor/health` 200、`/supervisor/presets` 中 main-agent live/supervised、`/supervisor/models` 与 `/supervisor/feed` 200；测试 618 项 / 616 通过 / 2 跳过 / 0 失败 |
 | 0.24.0 | **功能强化：worker 并发所有权收口、模型热切换、收敛即唤醒、验收门禁。** ① **并发有两个主人，各管各的**（`lib/parallel-gate.js`）：dsh 0.3+ 宿主的树级激活池（`subagents.capacityOf`，在跑的、驻留空闲的、正在启停的成员都占槽且全树共享）是权威上限；插件 `maxParallelWorkers` 只在用户显式填了比宿主更紧的数时才额外生效，0.2.x 没有宿主池时它仍是唯一闸门；满池会在调用 `startActivation` 之前就被拒绝并说明原因，「为人的消息预留的槽位」只属于插件上限，不越过已满的宿主池。② **`switch_worker_model`**（`lib/switch-model.js`，preset 行 `dsh-main-agent/switch-model`）：0.3.0+ 宿主 `subagents.selectModel` 的模型侧入口，监督者可按名字或 id 给树内 worker 热切换后续模型 —— 只写后续模型选择，不追加消息、不打断当前回合、不丢上下文；白名单与推理强度沿用 `workerModels` / `workerEfforts` 政策，不能给自己换，0.2.x 宿主或白名单为空时不注册。③ **worker 树收敛即唤醒**：watchdog 在 0.3+ 用宿主 `waitForTreeWork` 挂等待者，树静止后经 800ms 去抖补一条 1 秒巡检提醒；回合纪元守卫防止与宿主自己的结算唤醒叠成双唤醒，任何一步失败都安静退回定时器唤醒。④ **验收结论落盘并接入门禁**：`check_outcome` 完整核对（不带 `only`）后写 `.agi/subagents/<id>/acceptance.json`，带 `checks.json` + `expect.json` 指纹；任一文件之后改动即判 `stale`，损坏判 `invalid`；有契约的 worker 自述 `ready` 不再直接进「等用户验收」，按 `acceptance/*` 四档（pass / failed / stale / pending）分类；`archiveWorker` 只认仍有效且通过的结论才允许归档，确需人工放行用 `npm run accept -- <id> --force "备注"` 并在 `archived.json` 记 `acceptance.forced: true`。⑤ 设置卡片显示宿主激活池实时上限（`/supervisor/health` 的 `subagents.hostPoolLimit`，读自宿主 `maxActiveSubagents`）。测试 653 项 / 651 通过 / 2 跳过 / 0 失败（54 个文件） |
 | 0.25.0 | **适配 dsh 0.4.0-rc.1，并借新版本能力改进监督循环。** ① **兼容面**：六个 `@deepseek-ai/*` peer 区间放宽到 `<0.5.0`（`dsh-subagent` 保留 0.2.x 旧支路）；preset 删除 0.4 已移除的 `workflow` / `ralph` 行与 `isolate.workflowEngine`，RALPH 人格段改为用 `subagent` 冷启动派生的 FRESH-AGENT；全停删提醒优先走新宿主 `schedule.edit({ id, action: 'delete' })`，旧宿主回退 `delete`。② **P0 自动验收**（`lib/auto-accept.js`）：worker 树收敛后，`watchdog` 对已 `ready` 且有 `checks.json` 契约的 worker 自动跑 `runAutoAcceptance` —— 并发 2、预算 90 秒，结果照常写 `acceptance.json`，超时与异常记为失败而非通过；由 `lib/index.js` 接线，`lib/checks.js` 的验收结果同时喂给指标。③ **P1 指标**（`lib/metrics.js`）：`spawn` 记录 worker 的 model / effort，`observeSessionEvent` 归集 token usage，验收结论写入 `.agi/metrics.jsonl`（带轮转上限）；`formatMetricsDigest` 生成按模型汇总的自评，`loop-journal` 的 BRIEF 以「模型自评」段落展示，BRIEF 同时接入宿主激活槽位与 `LESSONS.md` 最近去重教训。④ **P2 教训归档**（`lib/lessons.js`）：`normalizeLesson` 去重，`planLessonsCompaction` / `compactLessonsFile` 在超过 30 行时把旧条目归档到 `.agi/LESSONS.archive.md`，BRIEF 只带最近 5 条不重复教训。⑤ `scripts/sync-prompts.mjs` 的 CHANGELOG 追加改为按 revision 顶旧行、同一 revision 保留首记时间戳；`docs/ARCHITECTURE.md` 与 `docs/NAMING.md` 已同步。验证：0.4.0-rc.1 真宿主启动成功，`probe-host-seams` 6/6，`/supervisor/loop` 200；全量 `node --test tests/*.test.mjs` 674 项 / 671 通过 / 3 跳过 / 0 失败（57 个文件） |
+| 0.25.1 | **适配 dsh 0.4.0-rc.2，并加固内部状态目录。** ① **兼容面**：rc.1 ↔ rc.2 的相关运行时包导出 / 原型 / 静态成员零差异，peer 区间无需再改；`probe-host-seams` 6/6。② **权限适配**：rc.2 在 POSIX 上把 `write` / `apply_patch` / `ctx.fs.writeText` 新建文本文件的默认请求权限从 `0600` 放宽到 `0644`；新增 `lib/private-dir.js` 的 `ensurePrivateDir()`，把 `.agi` 及插件自有的子目录链收紧到 `0700`，覆盖已有工作区，绕开 umask，Windows 保持默认 ACL。③ `authority` / `checks` / `goal` / `lessons` / `loop-journal` / `metrics` / `outbox` / `report` / `spawn` 的目录创建统一走该助手，新增 `tests/private-dir.test.mjs`，`docs/ARCHITECTURE.md` 模块表与测试表同步。 |
 
 ## 在新 PC 上运行本地课程
 
@@ -1096,7 +1099,7 @@ blank 规则、写入者归属都由控制器负责），但不启动回合 —�
 | `scripts/sync-profile.mjs` | 把仓库同步到运行时**真正加载的两份拷贝**：profile 的 `node_modules/dsh-main-agent/`（宿主 `require` 这份）与 `~/.dsh/.agent-presets/main-agent/`（宿主启动时读这份 preset，`installPreset` 默认 `if-absent`，**已存在就永不覆盖**）。默认只诊断并列差异，`--apply` 才写、且先整目录备份。只同步其中一份，是「改完代码重启也没变化」的典型死法 |
 | `scripts/accept-worker.mjs` | `npm run accept -- <sessionId 或目录名> [备注]`：写 `.agi/subagents/<id>/archived.json`，把已验收的 worker 从 BRIEF 的「等用户验收」里摘掉，改显示 `ended/archived — 已验收归档` |
 | `scripts/inject-supervisor.mjs` | 命令行版的「跨模式」：把监督层写进 profile patch 的 preset 行快照（`--target <preset> --write` / `--dry-run` / `--revert`） |
-| `tests/` | 57 个 `node --test` 文件（全量 `npm test` 会打印实际的断言数）：preset 行与 patch 同步、settings 卡片、feed/stop 路由、跨模式叠加与文件改写、preset 开关状态（`pendingRestart` / `mounted`）、worker 模型策略、worker 热切换与验收（`checks.json` / `check_outcome`）、worker report 六态与 stage 分类、outbox 退避与同类保序、备份保留与 loop-state 清理、`prompts/*.md` 与 YAML 块标量的逐字节相等与写回幂等、install-spec、repair-profile 等 |
+| `tests/` | 58 个 `node --test` 文件（全量 `npm test` 会打印实际的断言数）：preset 行与 patch 同步、settings 卡片、feed/stop 路由、跨模式叠加与文件改写、preset 开关状态（`pendingRestart` / `mounted`）、worker 模型策略、worker 热切换与验收（`checks.json` / `check_outcome`）、worker report 六态与 stage 分类、outbox 退避与同类保序、备份保留与 loop-state 清理、`prompts/*.md` 与 YAML 块标量的逐字节相等与写回幂等、install-spec、repair-profile 等 |
 | `DESIGN.md` / `IMPLEMENTATION_PLAN.md` | 设计记录（Q1–Q23、A1–A6、S1–S4、N1–N23、G1）与 v2 计划 |
 
 ## 文档索引
