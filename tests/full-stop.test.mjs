@@ -4,6 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 
 import { fullStopAgent, sessionAgentPreset } from '../lib/full-stop.js'
+import { requestDeleteReminder } from '../lib/schedule-compat.js'
 
 function fakeAgent(order, activeIds = ['schedule-2', 'schedule-7']) {
   const session = {
@@ -128,6 +129,31 @@ test('full stop flushes before folding and after every deletion', async () => {
     'append:schedule-2',
     'append:schedule-7',
     'flush:2',
+  ])
+})
+
+test('full stop deletes reminders through the 0.3+/0.4 schedule.edit API', async () => {
+  const order = []
+  const agent = fakeAgent(order, ['row-9'])
+  agent.session.id = 'session-a'
+  const calls = []
+  const schedule = {
+    // 0.4 的 schedule 服务没有 delete，只有 edit({ id, action: 'delete' }, actor)
+    async edit(request, actorSessionId) {
+      calls.push([request, actorSessionId])
+      return { id: request.id, deleted: true }
+    },
+  }
+  const outcome = await fullStopAgent(
+    agent,
+    async () => {},
+    () => agent.fold(),
+  { deleteReminder: requestDeleteReminder(() => schedule) },
+  )
+  assert.deepEqual(outcome, { kind: 'stopped', ids: ['row-9'], durableDeleted: 1 })
+  assert.deepEqual(calls, [[{ id: 'row-9', action: 'delete' }, 'session-a']])
+  assert.deepEqual(agent.session.events, [
+    { type: 'schedule/change', data: { version: 1, operation: 'delete', id: 'row-9' } },
   ])
 })
 

@@ -18,6 +18,7 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 
 const PATCH = readFileSync(new URL('../presets/main-agent.patch.yml', import.meta.url), 'utf8')
@@ -58,9 +59,9 @@ const subpathOf = (specifier) => specifier.split('/').slice(specifier.startsWith
 
 /**
  * A `disabled: true` 行不会在启动时挂载，因此也不会被解析 —— 它只是留作
- * 记载（本包那条 `workflow-worker-thread` 行就是这样：0.2.x 不发布该包，
- * 实测运行时归档里没有它）。所以运行时解析检查只覆盖真正会挂载的行；
- * 那些被关掉的行由上面第一条用例钉住「必须 disabled」。
+ * 记载（例如可选的 codex / claude-code subagent provider，生产环境不装）。
+ * 所以运行时解析检查只覆盖真正会挂载的行；被关掉的行不再承载任何
+ * 0.4 已删除的包或已不存在的配置键（由上面的用例钉住）。
  */
 const ENABLED_SPECIFIERS = ROWS.filter(([, , text]) => !/^\s*disabled: true\s*$/m.test(text))
   .map(([, name]) => name)
@@ -160,16 +161,24 @@ test('声明行里的行名都是可解析的说明符，而不是遗留写法',
     ROWS.some(([id, name]) => id === 'persona' && name === '@deepseek-ai/dsh-persona'),
     'the preset must carry the persona row',
   )
-  assert.ok(
-    ROWS.some(([id, name]) => id === 'workflow-engine' && name === '@deepseek-ai/dsh-workflow-ptc'),
-    'the delegation group must carry the workflow-ptc frontend',
+  // 0.4 上游删除了 workflow / ralph 全套包：再挂任何一行都会让整个
+  // preset 在 0.4 宿主里因包缺失而挂载失败。preset 只保留自有的
+  // subagent / spawn 与 check_outcome 路径，不恢复这些行。
+  const removed = ROWS.filter(([, name]) => /@deepseek-ai\/dsh-(workflow|tool-workflow|tool-ralph)/.test(name))
+  assert.deepEqual(
+    removed.map(([id, name]) => `${id} -> ${name}`),
+    [],
+    '0.4 已移除的 workflow / ralph 行不得再出现在 preset 里',
   )
-  // `@deepseek-ai/dsh-workflow-worker-thread` does not exist on 0.2.x, so the row
-  // that still names it must stay switched off (a live row would break the preset).
-  const workerThreadRows = ROWS.filter(([, name]) => name.includes('workflow-worker-thread'))
-  assert.ok(workerThreadRows.length > 0, 'the worker-thread engine row must stay visible, switched off')
-  for (const [id, , text] of workerThreadRows) {
-    assert.match(text, /disabled: true/, `${id} 行必须 disabled: true`)
+  for (const id of ['workflow-engine', 'workflow-worker-thread', 'tool-workflow', 'tool-ralph']) {
+    assert.ok(!ROWS.some(([rowId]) => rowId === id), `0.4 已移除的行 ${id} 仍在 preset 里`)
+  }
+})
+
+test('禁用的可选 subagent 行不再携带 0.4 已不存在的 backgroundMode 键', () => {
+  for (const [id, , text] of ROWS) {
+    if (!/^\s*disabled: true\s*$/m.test(text)) continue
+    assert.doesNotMatch(text, /^\s*backgroundMode:/m, `${id} 行带了 dsh-tool-subagent 不接受的 backgroundMode`)
   }
 })
 
@@ -211,6 +220,25 @@ test('every preset row resolves against the packaged DSH runtime', { skip: RUNTI
 
   assert.deepEqual(unresolved, [], `rows the runtime cannot resolve:\n  ${unresolved.join('\n  ')}`)
 })
+
+test(
+  'every enabled preset row resolves in an external DSH node_modules tree when DSH_RUNTIME_DIR is set',
+  { skip: process.env.DSH_RUNTIME_DIR ? false : 'set DSH_RUNTIME_DIR to a DSH node_modules tree (e.g. a 0.4.0-rc.1 install)' },
+  () => {
+    const modules = process.env.DSH_RUNTIME_DIR
+    const unresolved = []
+    for (const specifier of RUNTIME_SPECIFIERS) {
+      const packageName = packageOf(specifier)
+      try {
+        const manifest = JSON.parse(readFileSync(join(modules, ...packageName.split('/'), 'package.json'), 'utf8'))
+        assert.equal(manifest.name, packageName)
+      } catch {
+        unresolved.push(`${specifier} (package ${packageName} is not installed under DSH_RUNTIME_DIR)`)
+      }
+    }
+    assert.deepEqual(unresolved, [], `rows the 0.4 runtime cannot resolve:\n  ${unresolved.join('\n  ')}`)
+  },
+)
 
 test('the rows that import this package resolve through its own `exports`', () => {
   // These rows are what make the supervisor's frontends model-visible; a typo

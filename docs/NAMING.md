@@ -64,6 +64,7 @@
 | `budgetVerdict` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；14 处引用、3 个文件 |
 | `canRetry` | B | 动词 `can` 不在四类里：它确实会做事，但那个动作没落在四类动词上；14 处引用、2 个文件 |
 | `childIsRunning` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；13 处引用、4 个文件 |
+| `compactLessonsFile` | B | 动词 `compact` 不在四类里：压缩并重写 LESSONS.md，超阈值时归档旧行；幂等，失败静默保持原样 |
 | `composeSupervisorPersona` | B | 动词 `compose` 不在四类里：它确实会做事，但那个动作没落在四类动词上；24 处引用、3 个文件 |
 | `continuableChildIds` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；13 处引用、6 个文件 |
 | `continuationToolDecision` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；14 处引用、3 个文件 |
@@ -91,12 +92,18 @@
 | `loopHandler` | C | HTTP 路由处理器：它是 endpoint 的入口，不是可复用的领域函数；8 处引用、2 个文件 |
 | `loopSnapshot` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；3 处引用、2 个文件 |
 | `missingSubagentMethods` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；12 处引用、3 个文件 |
+| `normalizeLesson` | A | 名词式查询：规范化后的教训正文，纯函数无副作用 |
+| `normalizeUsage` | A | 名词式查询：规范化后的 token 用量对象，纯函数无副作用 |
 | `normalizedGoalList` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；9 处引用、3 个文件 |
 | `normalizedGoalText` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；7 处引用、3 个文件 |
 | `normalizedRoundCap` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；7 处引用、3 个文件 |
+| `noteAcceptanceMetric` | B | 动词 `note` 不在四类里：把验收结论记进 metrics.jsonl，追加事实、失败静默 |
+| `observeSessionEvent` | B | 动词 `observe` 不在四类里：观察宿主会话事件并记 usage/完成事实，只追加遥测、不抛异常 |
 | `openWorkerCount` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；12 处引用、3 个文件 |
 | `outboxProblems` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；9 处引用、3 个文件 |
+| `pendingAcceptanceWorkers` | A | 名词式查询：返回 ready 且带契约、尚未自动核对的 worker 列表 |
 | `pinWorkerEffort` | B | 动词 `pin` 不在四类里：它确实会做事，但那个动作没落在四类动词上；13 处引用、3 个文件 |
+| `planLessonsCompaction` | B | 动词 `plan` 不在四类里：纯函数，算出保留/归档的教训划分，不落盘 |
 | `planParallelGate` | B | 动词 `plan` 不在四类里：它是纯函数，按宿主池与插件上限算出放行、占用预留槽或拒绝的理由 |
 | `policyDiff` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；13 处引用、3 个文件 |
 | `policySnapshot` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；18 处引用、3 个文件 |
@@ -107,10 +114,14 @@
 | `progressMtime` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；7 处引用、3 个文件 |
 | `pruneLoopStates` | B | 动词 `prune` 不在四类里：它确实会做事，但那个动作没落在四类动词上；16 处引用、3 个文件 |
 | `reapStalledWorkers` | B | 动词 `reap` 不在四类里：它确实会做事，但那个动作没落在四类动词上；3 处引用、1 个文件 |
+| `recentUniqueLessons` | B | 动词 `recent` 不在四类里：按规范化文本去重并取最近 N 条，纯函数 |
 | `reconcileLoop` | B | 动词 `reconcile` 不在四类里：它确实会做事，但那个动作没落在四类动词上；29 处引用、3 个文件 |
 | `recoveryTargets` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；16 处引用、2 个文件 |
+| `registerWorker` | B | 动词 `register` 不在四类里：记下 worker 的模型/起点并写 telemetry.json，幂等覆盖 |
 | `remountPreset` | B | 动词 `remount` 不在四类里：它确实会做事，但那个动作没落在四类动词上；16 处引用、5 个文件 |
+| `resetMetricsMemory` | B | 动词 `reset` 不在四类里：清空进程内遥测内存，测试隔离用 |
 | `reviewDue` | B | 动词 `review` 不在四类里：它确实会做事，但那个动作没落在四类动词上；10 处引用、3 个文件 |
+| `runAutoAcceptance` | B | 动词 `run` 不在四类里：并发核对 ready worker 并写 acceptance.json，不抛异常 |
 | `runChecks` | B | 动词 `run` 不在四类里：它确实会做事，但那个动作没落在四类动词上；26 处引用、4 个文件 |
 | `runningChildIds` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；11 处引用、4 个文件 |
 | `selectWorkerModel` | B | 动词 `select` 不在四类里：它确实会做事，但那个动作没落在四类动词上；14 处引用、3 个文件 |
@@ -128,6 +139,7 @@
 | `subagentCompatible` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；6 处引用、3 个文件 |
 | `subagentIncompatibilityMessage` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；9 处引用、4 个文件 |
 | `suggestedRounds` | B | 动词 `suggested` 不在四类里：它确实会做事，但那个动作没落在四类动词上；9 处引用、3 个文件 |
+| `summarizeMetrics` | B | 动词 `summarize` 不在四类里：按 model|effort 汇总遥测记录，纯函数 |
 | `supervisorAnchorReport` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；18 处引用、4 个文件 |
 | `supervisorFileAnchorReport` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；8 处引用、3 个文件 |
 | `terminalFailureAt` | A | 名词式查询：名字说的是它返回的那份事实，没有副作用，也没有可失败的步骤；7 处引用、2 个文件 |

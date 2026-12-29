@@ -16,13 +16,16 @@
 | `.agi/progress.jsonl` | `lib/index.js`、`lib/loop-journal.js` | `lib/watchdog.js`、`lib/index.js` | append-only：多写者安全，所以这里登记的「唯一写者」不成立，也不需要有锁。 |
 | `.agi/questions.jsonl` | `lib/index.js` | `lib/index.js`、`lib/watchdog.js` | append-only；watchdog 只读它数「还有几个问题没答」。 |
 | `.agi/proposals.jsonl` | `lib/spawn.js` | `lib/index.js` | append-only。 |
-| `.agi/LESSONS.md` | —（收尾时由 agent 自己用 `write` 追加） | `lib/loop-journal.js`（`readLessons`） | 文件名常量在 `lib/loop-journal.js`，插件只读不写。 |
+| `.agi/LESSONS.md` | `lib/lessons.js`（`compactLessonsFile`；收尾时由 agent 自己追加） | `lib/loop-journal.js`（`readLessons`）、`lib/watchdog.js` | 读取按规范化文本去重；超过 30 条时 watchdog 每进程首次巡检把更早的独有行归档并重写主文件，未超阈值时不写。 |
+| `.agi/LESSONS.archive.md` | `lib/lessons.js`（`compactLessonsFile`） | —（只读归档，不参与 BRIEF） | append-only：主文件压缩时把更早的独有教训追加到这里，不删除任何内容。 |
+| `.agi/metrics.jsonl` | `lib/metrics.js`（`recordMetric`） | `lib/watchdog.js`（`summarizeMetrics` / `formatMetricsDigest`） | append-only 遥测：usage / worker-start / acceptance；单文件超过 4MB 轮转为 `.1`，读坏行跳过，写失败静默。 |
 | `.agi/subagents/<id>/outcome.md` | —（worker 自己写） | `lib/report.js`、`lib/index.js` | 每个 worker 一份，报告正文。 |
 | `.agi/subagents/<id>/report.json` | —（worker 自己写） | `lib/report.js` | 结构化 report（`state` / `question`）。 |
 | `.agi/subagents/<id>/archived.json` | `lib/report.js` | `lib/report.js`、`lib/loop-journal.js` | Lead 验收记录，`archiveWorker` 写；它把 `person/review` 压成「已验收归档」。 |
 | `.agi/subagents/<id>/checks.json` | —（worker 自己写） | `lib/checks.js`、`lib/checks-tool.js` | 验收清单；插件只跑、只读。 |
 | `.agi/subagents/<id>/expect.json` | `lib/checks.js`（`writeExpect`） | `lib/checks-tool.js`、`lib/loop-journal.js`、`lib/spawn.js` | 派发时由 Lead 写下、worker 只读：验收标准在这一刻就固定，worker 改不了它。整份覆盖写，写者只有 spawn 的一次派发。 |
 | `.agi/subagents/<id>/acceptance.json` | `lib/checks.js`（`recordAcceptance`） | `lib/checks.js`（`readAcceptance`）、`lib/loop-journal.js`、`lib/report.js` | `check_outcome` 完整核对（不带 `only`）后写下的验收结论：通过判据、覆盖明细、失败项，以及当时 checks.json + expect.json 的指纹。任一文件之后被改动，指纹对不上即 stale，旧结论自动失效；归档与 `ready` 阶段分类都只认仍有效且通过的结论。 |
+| `.agi/subagents/<id>/telemetry.json` | `lib/metrics.js`（`registerWorker`） | `lib/metrics.js`（`readWorkerMeta`） | worker 的模型 / effort / 起点元数据，声明模型后覆盖写；只用于遥测汇总，失败静默。 |
 
 ## 非插件写（插件只读）
 

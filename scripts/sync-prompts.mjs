@@ -234,22 +234,28 @@ const CHANGELOG_HEADER = `# Prompt 版本记录
 `
 
 /**
- * 追加 CHANGELOG 一行。同一 revision（两项都对得上）已经记过就不再追加 ——
- * 否则每次 sync 都会多一行噪音，CHANGELOG 也就没法当「发版记录」看了。
+ * 把 CHANGELOG 更新为「只留当前版本一行」：新 revision 顶掉旧行；
+ * 同一 revision（两项都对得上）已经记过就保留原时间戳、不重复追加，
+ * 但如果文件里因旧版本残留了多行，顺手收敛回一行（否则「恒为一行」的
+ * 不变量会被历史脏数据打破）。
  */
 export function appendChangelog(root, revisions, now = () => new Date()) {
   const path = join(root, CHANGELOG_REL)
   const stamp = formatRevision(revisions)
   const existing = existsSync(path) ? readFileSync(path, 'utf8') : CHANGELOG_HEADER
-  const seen = existing
+  const entries = existing.split('\n').filter((line) => line.startsWith('- '))
+  const seen = entries.find((line) => line.includes(stamp))
+  const body = existing
     .split('\n')
-    .some((line) => line.startsWith('- ') && line.includes(stamp))
-  if (seen) return { path, appended: false }
-  const body = existing.endsWith('\n') ? existing : `${existing}\n`
-  const line = `- ${now().toISOString()} ${stamp}\n`
+    .filter((line) => !line.startsWith('- '))
+    .join('\n')
+    .replace(/\n+$/, '')
+  const line = seen ?? `- ${now().toISOString()} ${stamp}`
+  const next = `${body}\n\n${line}\n`
+  if (next === existing) return { path, appended: false }
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, body + line, 'utf8')
-  return { path, appended: true }
+  writeFileSync(path, next, 'utf8')
+  return { path, appended: !seen }
 }
 
 /** 读两份 md 原文；缺一份就返回缺失路径（由调用方决定退出码）。 */

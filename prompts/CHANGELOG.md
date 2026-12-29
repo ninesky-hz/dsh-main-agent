@@ -7,4 +7,4 @@
 运行中的是哪一版，用这里的值去 `presets/main-agent.patch.yml` 的文件头
 `# prompt-revision:` 一行 grep。
 
-- 2026-11-08T06:28:39.837Z main-agent=4ca9e421 worker=8cc5d712
+- 2026-12-29T05:48:06.578Z main-agent=8e1362a6 worker=8cc5d712

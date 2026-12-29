@@ -64,7 +64,7 @@ test('persona 行使用 0.2.x 的 prefix 契约，而不是旧的 text', () => {
   assert.match(persona[0], /^\s{4}prefix: \|-?/m, 'dsh-persona 的 prefix 是必填字段')
 })
 
-test('workflow 引擎行不指向 0.2.x 中不存在的包', () => {
+test('0.4 已移除的 workflow / ralph 引擎行不再留在 preset 中', () => {
   const composition = read(join(PRESET_DIR, 'agent.cordis.yml'))
   const lines = composition.split('\n')
   const rows = []
@@ -75,18 +75,10 @@ test('workflow 引擎行不指向 0.2.x 中不存在的包', () => {
     while (end < lines.length && !/^\s*- id: /.test(lines[end])) end += 1
     rows.push({ id: start[1], text: lines.slice(index, end).join('\n') })
   }
-  const workflows = rows.filter((row) => row.text.includes('@deepseek-ai/dsh-workflow'))
-  assert.ok(workflows.length > 0, '未找到 workflow 引擎行')
-  const enabled = workflows.filter((row) => !/disabled: true/.test(row.text))
-  assert.deepEqual(
-    enabled.map((row) => row.id),
-    ['workflow-engine'],
-    '唯一启用的 workflow 引擎行应当是 0.2.x 里存在的包',
-  )
-  assert.match(enabled[0].text, /name: '@deepseek-ai\/dsh-workflow-ptc'/)
-  // 上游写过的 worker-thread 包在 0.2.x 不存在：只允许以 disabled 行保留。
-  for (const row of workflows) {
-    if (!row.text.includes('@deepseek-ai/dsh-workflow-worker-thread')) continue
-    assert.match(row.text, /disabled: true/, `${row.id} 行必须 disabled: true`)
+  const removedIds = ['workflow-engine', 'workflow-worker-thread', 'tool-workflow', 'tool-ralph']
+  for (const id of removedIds) {
+    assert.ok(!rows.some((row) => row.id === id), `0.4 已删除的 ${id} 行仍在 preset 里`)
   }
+  const stale = rows.filter((row) => /@deepseek-ai\/dsh-(workflow|tool-workflow|tool-ralph)/.test(row.text))
+  assert.deepEqual(stale.map((row) => row.id), [], 'preset 仍引用了 0.4 已删除的 workflow / ralph 包')
 })

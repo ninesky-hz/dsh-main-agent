@@ -1062,6 +1062,7 @@ test('叠装两份监听只巡检一次：窗口是模块级的，不跟着安�
 function settlementCtx(cwd, { running = 1 } = {}) {
   const calls = []
   const waits = []
+  const requests = []
   const schedule = {
     list: async ({ sessionId }) => {
       calls.push(`list:${sessionId}`)
@@ -1069,6 +1070,7 @@ function settlementCtx(cwd, { running = 1 } = {}) {
     },
     create: async (sessionId, request) => {
       calls.push(`create:${sessionId}:${request.after_seconds}`)
+      requests.push(request)
       return { id: `created-${calls.length}`, ...request }
     },
     delete: async ({ id }) => {
@@ -1097,7 +1099,7 @@ function settlementCtx(cwd, { running = 1 } = {}) {
       return undefined
     },
   }
-  return { ctx, calls, waits, listener: () => listener }
+  return { ctx, calls, waits, requests, listener: () => listener }
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -1143,4 +1145,48 @@ test('事件驱动唤醒：监督者已进入新回合（纪元变了）就不�
   waits[0](true)
   await sleep(1_200)
   assert.ok(!calls.includes('create:session-settle-2:1'), '已被叫醒的会话不能再叠一条 1 秒提醒')
+})
+
+test('事件驱动唤醒：收敛时自动跑 ready worker 的验收，并把结果带进提醒文案', async () => {
+  const { installLoopWatchdog } = await import('../lib/watchdog.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-settle-accept-'))
+  const workerId = 'worker-auto-1'
+  const dir = join(cwd, '.agi', 'subagents', workerId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(cwd, 'out.txt'), 'ok', 'utf8')
+  writeFileSync(join(dir, 'report.json'), JSON.stringify({ state: 'ready' }), 'utf8')
+  writeFileSync(join(dir, 'expect.json'), JSON.stringify({
+    worker: workerId,
+    declaredAt: new Date().toISOString(),
+    items: [{ id: 'e1', text: 'out.txt 含 ok' }],
+  }), 'utf8')
+  writeFileSync(join(dir, 'checks.json'), JSON.stringify([
+    { id: 'e1', file: 'out.txt', contains: 'ok', expect: ['e1'] },
+  ]), 'utf8')
+
+  const { ctx, calls, waits, requests, listener } = settlementCtx(cwd)
+  installLoopWatchdog(ctx, quietLog)
+  const agent = {
+    id: 'session-settle-accept',
+    session: { id: 'session-settle-accept', header: { version: 4, cwd, agentPreset: 'main-agent' } },
+  }
+  await listener()({ agent, signal: undefined }, async () => ({ kind: 'continue' }))
+  for (let i = 0; i < 50 && waits.length === 0; i += 1) await sleep(20)
+  assert.equal(waits.length, 1)
+  assert.ok(!existsSync(join(dir, 'acceptance.json')), '收敛前不该提前自动验收')
+
+  waits[0](true)
+  for (let i = 0; i < 80 && !calls.includes('create:session-settle-accept:1'); i += 1) await sleep(50)
+  assert.ok(calls.includes('create:session-settle-accept:1'))
+  const prompt = String(requests.at(-1)?.prompt ?? '')
+  assert.match(prompt, /\[watchdog 自动验收\] 已核对 1 个 worker：1 通过 \/ 0 未通过/)
+  assert.match(prompt, /worker-auto-1 通过：1\/1 条验收有证据/)
+
+  const recorded = JSON.parse(readFileSync(join(dir, 'acceptance.json'), 'utf8'))
+  assert.equal(recorded.ok, true)
+  assert.equal(recorded.covered, 1)
+  const events = readFileSync(join(cwd, '.agi', 'progress.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(events.some(record => record.event === 'acceptance-auto'
+    && record.detail?.worker === workerId && record.detail?.status === 'pass'))
 })

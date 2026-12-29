@@ -14,6 +14,7 @@ import {
   ensureReminder,
   ensureReminderRemoved,
   listSessionReminders,
+  requestDeleteReminder,
 } from '../lib/schedule-compat.js'
 
 /**
@@ -149,6 +150,22 @@ test('旧版撤提醒走 delete({ sessionId, id })', async () => {
   const schedule = legacySchedule()
   await ensureReminderRemoved(schedule, 'session-b', 'row-1')
   assert.deepEqual(schedule.calls[0], ['delete', { sessionId: 'session-b', id: 'row-1' }])
+})
+
+test('全停回调在新版宿主走 edit 并报告 deleted —— 0.4 上 schedule 没有 delete', async () => {
+  const schedule = modernSchedule()
+  const deleteReminder = requestDeleteReminder(() => schedule)
+  const result = await deleteReminder('session-a', 'row-9')
+  assert.deepEqual(result, { id: 'row-9', deleted: true })
+  assert.deepEqual(schedule.calls, [['edit', { id: 'row-9', action: 'delete' }, 'session-a']])
+})
+
+test('全停回调在旧版宿主仍走 delete，服务缺席时返回 undefined', async () => {
+  const schedule = legacySchedule()
+  const result = await requestDeleteReminder(() => schedule)('session-b', 'row-1')
+  assert.deepEqual(result, { id: 'row-1', deleted: true })
+  assert.deepEqual(schedule.calls, [['delete', { sessionId: 'session-b', id: 'row-1' }]])
+  assert.equal(await requestDeleteReminder(() => undefined)('session-a', 'row-9'), undefined)
 })
 
 test('接口缺失时列提醒返回空数组，而不是抛给对账', async () => {

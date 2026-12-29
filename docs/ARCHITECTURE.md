@@ -6,7 +6,7 @@
   目标续行判据、命名规则、模型策略都在这一侧），剩下的薄薄一层只做 `ctx` 接线：
   装 preset、挂 `/supervisor/*` 路由、把工具注册进 0.2.x 的 `ctx.subagents` 接缝。
   这条分界线是刻意的：宿主 API 会随版本变，而纯函数不会。
-- **`tests/`（54 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
+- **`tests/`（57 个文件）** —— 只用 Node 内置模块和相对路径 `import`，**没有
   `node_modules` 也能跑**。所以 `npm test` 在一台刚克隆的空机器上就是全部真话，
   不存在「装完依赖才知道坏没坏」。唯一一个非 `.test.mjs` 的 `harness-stub-loader.js`
   是给 `--import` 用的宿主 stub。
@@ -29,13 +29,14 @@
 
 ## 模块表
 
-`lib/` 有 31 个文件、238 处 `export` 声明（去重后 219 个不同名字）。「被谁用」只算
+`lib/` 有 34 个文件、262 处 `export` 声明（去重后 243 个不同名字）。「被谁用」只算
 真实的 `import` 方与 preset 挂载行 —— 一个都没有的那几个是宿主入口，宿主不是通过
 `import` 进来的。
 
 | 文件 | 职责 | 主要导出 | 被谁用 |
 | --- | --- | --- | --- |
 | `agents-compat.js` | `ctx.agents` 两代适配：顶层 agent 用 `roots()`（0.2.1–rc.2）或 `list()` 过滤（rc.3 起没有 `roots`），读不到就返回空数组 | `listRootAgents` `isRootAgent` `isRootExecution` | `lib/goal.js` |
+| `auto-accept.js` | worker 树收敛后的自动验收（P0）：对 ready 且带验收契约的 worker 并发核对并落盘 acceptance.json，产出有界摘要（旁路，不抛异常） | `pendingAcceptanceWorkers` `runAutoAcceptance` `formatAutoAcceptance` | `lib/watchdog.js` |
 | `authority.js` | 每次派生记一条权威凭证：human-direct / rule / assumed，以及它的判据 | `deriveAuthority` `allowsAutoDerive` `recordAuthority` `AUTHORITY_KINDS` | `lib/spawn.js` |
 | `checks-tool.js` | `check_outcome` 工具壳：把 checks.json 的每条断言跑成可读报告；不带 `only` 的完整核对把结论写进 `acceptance.json` | `apply` `name` `inject` | preset 行 `dsh-main-agent/checks` |
 | `checks.js` | checks.json 的读取 / 执行 / expect 覆盖判定，以及验收结论（`acceptance.json`）的落盘、读回与指纹失效（纯逻辑，无宿主依赖） | `readChecks` `runChecks` `verifyExpect` `readExpect` `recordAcceptance` `readAcceptance` `hasExpectContract` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/report.js` `lib/spawn.js` |
@@ -48,7 +49,9 @@
 | `index.js` | 宿主半：装 preset、挂 `/supervisor/*` 路由、Feed、设置卡 | `apply` `presetsHandler` `loopHandler` `feedHandler` `SETTINGS_NS` | 宿主 bundle 入口（无 lib 引用者） |
 | `list-agents.js` | `list_agents` 工具：Lead 与 teammate 的可寻址目标 | `apply` `name` `inject` | preset 行 `dsh-main-agent/list-agents` |
 | `loop-journal.js` | 循环记账：loop-state / progress.jsonl / BRIEF 的读写与渲染，BRIEF 的读回执 | `readLoopState` `appendLoopEvent` `deriveBriefReceipt` `renderBriefReceipt` `renderBrief` `writeBrief` | `lib/spawn.js` `lib/watchdog.js` |
+| `lessons.js` | 记忆治理（P2）：LESSONS.md 按规范化文本去重、超阈值时把更早的独有行归档到 LESSONS.archive.md，主文件只留最近 N 条 | `normalizeLesson` `recentUniqueLessons` `planLessonsCompaction` `compactLessonsFile` | `lib/loop-journal.js` `lib/watchdog.js` |
 | `loop-policy.js` | 自适应唤醒策略：什么时候醒、醒几次、什么时候判 stale（纯函数） | `adaptiveWake` `watchdogPlan` `budgetVerdict` `policySnapshot` | `lib/goal.js` `lib/index.js` `lib/watchdog.js` |
+| `metrics.js` | 自我量化（P1）：从宿主 usage 事件与验收结论记录 token/耗时/通过率，轮转 metrics.jsonl，按模型路由汇总给 BRIEF | `normalizeUsage` `recordMetric` `readMetrics` `registerWorker` `observeSessionEvent` `noteAcceptanceMetric` `summarizeMetrics` `formatMetricsDigest` `resetMetricsMemory` | `lib/spawn.js` `lib/watchdog.js` |
 | `outbox.js` | 待投递持久队列：退避、去重、失败记账 | `enqueue` `dueEntries` `markDelivered` `renderOutboxNotice` | `lib/checks-tool.js` `lib/loop-journal.js` `lib/settlement.js` `lib/watchdog.js` |
 | `parallel-gate.js` | 并发闸门的纯决策：0.3+ 宿主树级激活池是最终约束，插件上限只在显式配置得更紧时补闸；预留的人类槽位不越过宿主池 | `planParallelGate` `describeParallelPolicy` | `lib/spawn.js` |
 | `preset-files.js` | 没有 loader 行的 preset 走文件改写，并留 `.supervisor.bak` 以便回滚 | `applySupervisorToFile` `stripSupervisorFromFile` `presetFile` `hasSupervisorBackup` | `lib/index.js` |
@@ -71,13 +74,14 @@
 
 ## 测试表
 
-54 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
+57 个 `*.test.mjs`，同目录还有一个 `harness-stub-loader.js` —— 那是给 `--import` 用的
 宿主 stub，不是测试。一行一个文件，写清它到底守什么 —— 一个测试文件如果说不出一句
 「它守的是什么」，那它就不是测试。
 
 | 文件 | 覆盖什么 |
 | --- | --- |
 | `agents-compat.test.mjs` | `ctx.agents` 两代：旧宿主走 `roots()`、rc.3 走 `list()` 过滤，两条读法都抛错时退化成空数组而不是抛进工具链 |
+| `auto-accept.test.mjs` | 自动验收：待核对 worker 选择、预算与并发上限、超时/失败不写通过、摘要截断、acceptance 落盘与时间线事件 |
 | `authority.test.mjs` | 权威判据的分类与标签、凭证账本的写入 |
 | `backup-retention.test.mjs` | `scripts/backup-retention.mjs`：备份保留策略与清理边界 |
 | `brief-receipt.test.mjs` | BRIEF 读回执：写成功 ≠ 被读过，连续未读才报警 |
@@ -95,6 +99,8 @@
 | `install-spec.test.mjs` | `scripts/install-spec.mjs`：安装规格的生成 |
 | `list-agents.test.mjs` | `list_agents` 的具名投影：`path` 即地址、无名字回落 id、`activity` 能报未 materialize 的 running |
 | `loop-journal.test.mjs` | loop-state / progress.jsonl / BRIEF 的读写与 pruner |
+| `lessons.test.mjs` | 记忆治理：教训规范化、去重保留最近位置、压缩计划、归档与幂等、readLessons 读取 |
+| `metrics.test.mjs` | 自我量化：usage 规范化、遥测落盘与轮转、worker 注册/事件观测、验收指标、按模型汇总与摘要、内存重置 |
 | `loop-watchdog.test.mjs` | 唤醒策略曲线 + watchdog 的纯策略部分 |
 | `naming.test.mjs` | 命名纪律棘轮：四类动词常量与文档双向相等、例外表仍然对得上源码 |
 | `outbox.test.mjs` | 待投递队列的退避、去重、失败重试 |
@@ -134,7 +140,7 @@
 
 ## 未受测导出（棘轮基线：只许缩小）
 
-30 条。判据是机械的：一个 `export` 名字没有出现在任何 `tests/*.test.mjs` 里，就必须
+38 条。判据是机械的：一个 `export` 名字没有出现在任何 `tests/*.test.mjs` 里，就必须
 登记在这里并写明理由 —— **登记不是豁免，是欠账**。反方向也管：谁把它们写进测试，
 这一行就必须删掉（表里留着已经受测的名字同样红），所以这张表只会越来越短。
 
@@ -148,10 +154,14 @@
 | `syncSupervisedPresets` | `lib/index.js` | 安装期一次性调用，落盘结果由 supervise-sync 的纯函数部分覆盖 |
 | `feedFingerprint` | `lib/index.js` | Feed 缓存指纹，只在 `/supervisor/feed` 处理器内用；渲染由 feed-view 覆盖 |
 | `SETTINGS_NS` | `lib/index.js` | 设置命名空间字符串常量，值由 settings-card 渲染出的卡片间接钉住 |
+| `LESSONS_FILE` | `lib/lessons.js` | 文件名常量（LESSONS.md）；compactLessonsFile 的测试覆盖其读写 |
+| `LESSONS_ARCHIVE_FILE` | `lib/lessons.js` | 文件名常量（LESSONS.archive.md）；归档测试覆盖 |
 | `LOOP_LESSONS_FILE` | `lib/loop-journal.js` | 文件名常量（`LESSONS.md`）；读它的 `readLessons` 有测试 |
 | `treeCapacityOf` | `lib/subagent-compat.js` | 薄适配器：读宿主 0.3+ 的 `capacityOf(caller)` 并归一；决策逻辑由 `parallel-gate.test.mjs` 覆盖，接线由 `spawn-tool.test.mjs` 的假宿主覆盖 |
 | `whenTreeIdle` | `lib/subagent-compat.js` | 薄适配器：把宿主 `waitForTreeWork(caller)` 的等待 Promise 归一为 `Promise<boolean>`；由 `installLoopWatchdog` 在树忙时挂上，`loop-watchdog.test.mjs` 用假宿主覆盖 |
 | `WAKE_BANDS` | `lib/loop-policy.js` | 策略曲线参数，被 `adaptiveWake` 读取；行为由 loop-watchdog 间接钉住 |
+| `AUTO_ACCEPT_BUDGET_MS` | `lib/auto-accept.js` | 常量：自动验收总预算 90s；超时行为由 auto-accept.test 覆盖 |
+| `AUTO_ACCEPT_CONCURRENCY` | `lib/auto-accept.js` | 常量：自动验收并发上限 2；同上 |
 | `MAX_RENEWALS` | `lib/loop-policy.js` | 同上：续期次数上限 |
 | `RENEW_AT_RATIO` | `lib/loop-policy.js` | 同上：续期触发比例 |
 | `RENEW_MIN_ROUNDS` | `lib/loop-policy.js` | 同上：续期的回合下限 |
@@ -160,6 +170,10 @@
 | `ROUNDS_PER_MILESTONE` | `lib/loop-policy.js` | 同上：里程碑折算回合数 |
 | `MIN_SUGGESTED_ROUNDS` | `lib/loop-policy.js` | 同上：建议回合数下界 |
 | `MAX_SUGGESTED_ROUNDS` | `lib/loop-policy.js` | 同上：建议回合数上界 |
+| `METRICS_FILE` | `lib/metrics.js` | 文件名常量（metrics.jsonl）；读写在 metrics.test 中间接覆盖 |
+| `WORKER_META_FILE` | `lib/metrics.js` | 文件名常量（telemetry.json）；worker 元数据读写在 metrics.test 中间接覆盖 |
+| `readWorkerMeta` | `lib/metrics.js` | 读 worker 的 telemetry.json，只给汇总内部用；路径与内容由 metrics.test 的落盘用例间接覆盖 |
+| `noteAcceptanceMetric` | `lib/metrics.js` | 验收路径调用的记账入口；由指标测试的落盘用例间接覆盖 |
 | `presetHome` | `lib/preset-files.js` | 由宿主 ctx 的 home 推导 preset 目录，无 ctx 不可调用；落盘路径由 preset-files 的 apply / strip 覆盖 |
 | `BACKUP_SUFFIX` | `lib/preset-files.js` | `.supervisor.bak` 后缀常量；回滚行为由 preset-files 覆盖 |
 | `ScheduleLogError` | `lib/schedule-fold.js` | 自定义 error 类，只在日志格式不对时抛出；schedule-wiring 走的是正常路径 |
