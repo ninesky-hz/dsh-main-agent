@@ -8,10 +8,11 @@ import test from 'node:test'
 
 import { isRootAgent, isRootExecution, listRootAgents } from '../lib/agents-compat.js'
 
-const root = (id, meta = {}) => ({ id, session: { id, meta } })
-const child = (id, meta = {}) => ({
+// dsh 0.4 起 Session 只公开 header（没有 meta 属性）；用真实形状造对象。
+const root = (id, header = {}) => ({ id, session: { id, header } })
+const child = (id, header = {}) => ({
   id,
-  session: { id, meta: { origin: 'subagent', delegationDepth: 1, parentSession: 'root-a', ...meta } },
+  session: { id, header: { origin: 'subagent', delegationDepth: 1, parentSession: 'root-a', ...header } },
 })
 
 test('旧宿主（有 roots）直接用 roots()，不去问 list()', () => {
@@ -45,6 +46,29 @@ test('委派深度 0 与普通 fork（只带 parentSession）仍算顶层', () =
   assert.equal(isRootAgent(root('x', { parentSession: 'root-a' })), true)
   assert.equal(isRootAgent(root('x', { origin: 'subagent' })), false)
   assert.equal(isRootAgent(root('x', { delegationDepth: 1 })), false)
+})
+
+// 0.25.2 根因回归：dsh 0.4 的 Session 只有 header、没有 meta 属性。
+// 旧实现读 session.meta 恒为 undefined，顶层判定恒 false，人类回合里
+// start_goal 也被误拒成「非直接人类回合」。
+test('0.4 宿主：Session 没有 meta 只有 header，顶层判定照常成立', () => {
+  const a = { id: 'a', session: { id: 'a', header: { cwd: 'D:/x', delegationDepth: 0 } } }
+  const sub = { id: 'b', session: { id: 'b', header: { origin: 'subagent', delegationDepth: 1 } } }
+  assert.equal('meta' in a.session, false, '夹具必须是真实的 header-only 形状')
+  assert.equal('meta' in sub.session, false)
+  assert.equal(isRootAgent(a), true)
+  assert.equal(isRootAgent(sub), false)
+  const ctx = { agents: { list: () => [a, sub] } }
+  assert.deepEqual(listRootAgents(ctx), [a])
+  assert.equal(isRootExecution(ctx, a), true)
+  assert.equal(isRootExecution(ctx, sub), false)
+})
+
+test('旧代际只有 session.meta 时仍能认出顶层', () => {
+  const a = { id: 'a', session: { id: 'a', meta: {} } }
+  const sub = { id: 'b', session: { id: 'b', meta: { origin: 'subagent', delegationDepth: 1 } } }
+  assert.equal(isRootAgent(a), true)
+  assert.equal(isRootAgent(sub), false)
 })
 
 test('roots() 抛错时退到 list()，而不是把异常抛进工具链', () => {
