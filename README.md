@@ -8,7 +8,7 @@
 停滞检测、派生预算），不另起一套调度器。本仓库**就是一个可安装的 dsh 插件包**：
 一条命令即可把整套配置装到任何运行 dsh 的机器上。
 
-当前版本 **0.25.2**。零依赖（`dependencies` 为空），`yaml` 按需从宿主
+当前版本 **0.25.3**。零依赖（`dependencies` 为空），`yaml` 按需从宿主
 `node_modules` 解析，拿不到时相关能力降级而不是让插件加载失败。
 
 在 `glm-5.3`（Z.AI）上做过端到端实测（**0.10.x 时代**的记录，之后的跨模式与
@@ -256,6 +256,7 @@ node scripts/probe-host-model-selection.mjs "<装有 0.2.2 宿主包的目录>"
 | 0.25.0 | **适配 dsh 0.4.0-rc.1，并借新版本能力改进监督循环。** ① **兼容面**：六个 `@deepseek-ai/*` peer 区间放宽到 `<0.5.0`（`dsh-subagent` 保留 0.2.x 旧支路）；preset 删除 0.4 已移除的 `workflow` / `ralph` 行与 `isolate.workflowEngine`，RALPH 人格段改为用 `subagent` 冷启动派生的 FRESH-AGENT；全停删提醒优先走新宿主 `schedule.edit({ id, action: 'delete' })`，旧宿主回退 `delete`。② **P0 自动验收**（`lib/auto-accept.js`）：worker 树收敛后，`watchdog` 对已 `ready` 且有 `checks.json` 契约的 worker 自动跑 `runAutoAcceptance` —— 并发 2、预算 90 秒，结果照常写 `acceptance.json`，超时与异常记为失败而非通过；由 `lib/index.js` 接线，`lib/checks.js` 的验收结果同时喂给指标。③ **P1 指标**（`lib/metrics.js`）：`spawn` 记录 worker 的 model / effort，`observeSessionEvent` 归集 token usage，验收结论写入 `.agi/metrics.jsonl`（带轮转上限）；`formatMetricsDigest` 生成按模型汇总的自评，`loop-journal` 的 BRIEF 以「模型自评」段落展示，BRIEF 同时接入宿主激活槽位与 `LESSONS.md` 最近去重教训。④ **P2 教训归档**（`lib/lessons.js`）：`normalizeLesson` 去重，`planLessonsCompaction` / `compactLessonsFile` 在超过 30 行时把旧条目归档到 `.agi/LESSONS.archive.md`，BRIEF 只带最近 5 条不重复教训。⑤ `scripts/sync-prompts.mjs` 的 CHANGELOG 追加改为按 revision 顶旧行、同一 revision 保留首记时间戳；`docs/ARCHITECTURE.md` 与 `docs/NAMING.md` 已同步。验证：0.4.0-rc.1 真宿主启动成功，`probe-host-seams` 6/6，`/supervisor/loop` 200；全量 `node --test tests/*.test.mjs` 674 项 / 671 通过 / 3 跳过 / 0 失败（57 个文件） |
 | 0.25.1 | **适配 dsh 0.4.0-rc.2，并加固内部状态目录。** ① **兼容面**：rc.1 ↔ rc.2 的相关运行时包导出 / 原型 / 静态成员零差异，peer 区间无需再改；`probe-host-seams` 6/6。② **权限适配**：rc.2 在 POSIX 上把 `write` / `apply_patch` / `ctx.fs.writeText` 新建文本文件的默认请求权限从 `0600` 放宽到 `0644`；新增 `lib/private-dir.js` 的 `ensurePrivateDir()`，把 `.agi` 及插件自有的子目录链收紧到 `0700`，覆盖已有工作区，绕开 umask，Windows 保持默认 ACL。③ `authority` / `checks` / `goal` / `lessons` / `loop-journal` / `metrics` / `outbox` / `report` / `spawn` 的目录创建统一走该助手，新增 `tests/private-dir.test.mjs`，`docs/ARCHITECTURE.md` 模块表与测试表同步。 |
 | 0.25.2 | **修 `isRootAgent` 读错宿主字段，人类回合里的 `start_goal` 被误拒。** dsh 0.4 的 `Session` 只公开 `session.header`（`origin` / `delegationDepth`），旧代码仍读 `session.meta` → 恒 `undefined` → `isRootAgent()` 恒 `false` → `listRootAgents()` 返回 `[]` → `isRootExecution` 恒 `false` → `humanMessages()` 永远返回 `[]`；真正的人类回合里 `start_goal` 也被拒成「需要一个直接人类回合」。`lib/agents-compat.js` 改读 `agent.session.header`，旧代际 `session.meta` 兜底；测试夹具换成真实的 header-only 形状并补旧代际兼容用例。全量 680 项 / 674 通过 / 0 失败 / 6 跳过。 |
+| 0.25.3 | **修看门狗空转判停误判与 paused/resume 循环，并解除 blocked+idle 下的续行守卫死锁。** `readAgiFacts` 不再把 `loop-paused` 等插件控制事件或 `progress.jsonl` 的 mtime 当成模型产出；空转按 `turn/start` 回合累计，同一回合的多个 step 只计一轮；`tool/call`、`tool/result` 计为活跃证据并清零 `idleTicks`；从 `pausedBy: 'idle'` 恢复为 active 时重置空转计数与回合键，避免下一轮立刻再停。人类明确续行的回合里，对 `blocked + blockedReason.code = 'idle'` 的 goal 经 `get_goal` 检查后允许 `update_goal resume`；模型自报阻塞、人工暂停与 start/pause 仍沿用原权限。新增 6 条回归测试：全量 686 项 / 680 通过 / 0 失败 / 6 跳过。 |
 
 ## 在新 PC 上运行本地课程
 

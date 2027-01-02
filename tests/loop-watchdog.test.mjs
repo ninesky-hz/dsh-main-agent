@@ -296,7 +296,20 @@ function loopCtx({ goal, reminders = [], settings = {} } = {}) {
         if (name === 'supervisorSettings') {
           return { current: () => ({ wakeMinutes: 5, questionWaitMinutes: 2, watchdogEnabled: true, ...settings }) }
         }
-        if (name === 'goals') return { get: () => goal }
+        if (name === 'goals') {
+          return {
+            get: () => goal,
+            block: async () => {
+              calls.push('goals.block')
+              if (goal !== undefined) goal.phase = 'blocked'
+              return goal
+            },
+            edit: async () => {
+              calls.push('goals.edit')
+              return goal
+            },
+          }
+        }
         if (name === 'schedule') return schedule
         if (name === 'agents') return { get: () => undefined }
         if (name === 'subagents') return { listChildren: async () => [] }
@@ -1189,4 +1202,133 @@ test('事件驱动唤醒：收敛时自动跑 ready worker 的验收，并把结
     .trim().split('\n').map(line => JSON.parse(line))
   assert.ok(events.some(record => record.event === 'acceptance-auto'
     && record.detail?.worker === workerId && record.detail?.status === 'pass'))
+})
+
+// ----------------------------------------------------- 空转判定的假阳性回归
+//
+// 真机上暴露过的问题：watchdog 把 `progress.jsonl` 的 mtime 当「有没有产出」。
+// 判停动作自己往同一个文件追加 `loop-paused`，于是下一轮 mtime 刷新、idleTicks
+// 归零、再干五轮又被判停；而且 pre-step 每个模型 step 都跑一次，同一回合里的
+// 几十次工具调用被当成几十轮空转。下面四条钉住修复后的口径：只有模型进度、
+// 工作区其它产出文件和真实工具执行算证据；空转按回合累计。
+
+test('空转判停写入的 loop-paused 控制事件不会把 idleTicks 清零', async () => {
+  const { reconcileLoop } = await import('../lib/watchdog.js')
+  const { readLoopState, writeLoopState, sessionKeyOf } = await import('../lib/loop-journal.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-idle-event-'))
+  writeFileSync(join(cwd, 'GOAL.md'), '# 目标\n')
+  mkdirSync(join(cwd, '.agi'), { recursive: true })
+  const old = new Date(Date.now() - 3 * 3600_000).toISOString()
+  writeFileSync(join(cwd, '.agi', 'progress.jsonl'), `${JSON.stringify({ ts: old, text: '真进度' })}\n`)
+  const goal = { id: 'g1', phase: 'active', revision: 1 }
+  const { ctx, calls, agent, log } = loopCtx({ goal })
+  agent.session.header.cwd = cwd
+  const key = sessionKeyOf(agent.session)
+  await writeLoopState(cwd, { idleTicks: 4, lastProgressAt: Date.parse(old) }, key)
+
+  const outcome = await reconcileLoop(ctx, agent, log)
+  assert.equal(outcome.action, 'block')
+  assert.ok(calls.includes('goals.block'))
+  const stopped = readLoopState(cwd, key)
+  assert.equal(stopped.idleTicks, 5)
+  assert.equal(stopped.pausedBy, 'idle')
+  const raw = readFileSync(join(cwd, '.agi', 'progress.jsonl'), 'utf8')
+  assert.match(raw, /"event":"loop-paused"/, '判停动作本身要留下控制事件')
+
+  // 判停之后再来一轮：loop-paused 刚写过，但文件 mtime 不是产出。
+  await reconcileLoop(ctx, agent, log)
+  const after = readLoopState(cwd, key)
+  assert.equal(after.idleTicks, 6, '控制事件不能把空转计数清零')
+  assert.equal(after.pausedBy, 'idle')
+})
+
+test('同一回合里的多个 step 只算一轮空转，5 个无产出回合才判停', async () => {
+  const { reconcileLoop } = await import('../lib/watchdog.js')
+  const { readLoopState, writeLoopState, sessionKeyOf } = await import('../lib/loop-journal.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-idle-turn-'))
+  writeFileSync(join(cwd, 'GOAL.md'), '# 目标\n')
+  mkdirSync(join(cwd, '.agi'), { recursive: true })
+  const oldMs = Date.now() - 3 * 3600_000
+  const old = new Date(oldMs).toISOString()
+  writeFileSync(join(cwd, '.agi', 'progress.jsonl'), `${JSON.stringify({ ts: old, text: '真进度' })}\n`)
+  const goal = { id: 'g1', phase: 'active', revision: 1 }
+  const { ctx, calls, agent, log } = loopCtx({ goal })
+  agent.session.header.cwd = cwd
+  const key = sessionKeyOf(agent.session)
+  await writeLoopState(cwd, { idleTicks: 0, lastProgressAt: oldMs }, key)
+  const events = [{ type: 'turn/start', time: Date.now() }]
+  agent.session.snapshotEvents = () => events
+
+  // 同一回合（同一个 turn/start 键）连续 8 个模型 step。
+  for (let i = 0; i < 8; i += 1) await reconcileLoop(ctx, agent, log)
+  assert.equal(readLoopState(cwd, key).idleTicks, 1, '同一回合的多个 step 只该计一轮')
+  assert.ok(!calls.includes('goals.block'), '一个回合的空转不能判停')
+
+  // 再追加 4 个新回合，每个回合一次巡检：累计到 5 才停。
+  for (let i = 1; i <= 4; i += 1) {
+    events.push({ type: 'turn/start', time: Date.now() + i })
+    await reconcileLoop(ctx, agent, log)
+    if (i < 4) assert.ok(!calls.includes('goals.block'), `第 ${i + 1} 个空转回合不该判停`)
+  }
+  assert.ok(calls.includes('goals.block'), '第 5 个空转回合才判停')
+  assert.equal(readLoopState(cwd, key).idleTicks, 5)
+})
+
+test('工具执行事件算活跃证据：正在干活的循环不被判停', async () => {
+  const { reconcileLoop } = await import('../lib/watchdog.js')
+  const { readLoopState, writeLoopState, sessionKeyOf } = await import('../lib/loop-journal.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-idle-tool-'))
+  writeFileSync(join(cwd, 'GOAL.md'), '# 目标\n')
+  mkdirSync(join(cwd, '.agi'), { recursive: true })
+  const oldMs = Date.now() - 3 * 3600_000
+  writeFileSync(join(cwd, '.agi', 'progress.jsonl'), `${JSON.stringify({ ts: new Date(oldMs).toISOString(), text: '真进度' })}\n`)
+  const goal = { id: 'g1', phase: 'active', revision: 1 }
+  const { ctx, calls, agent, log } = loopCtx({ goal })
+  agent.session.header.cwd = cwd
+  const key = sessionKeyOf(agent.session)
+  await writeLoopState(cwd, { idleTicks: 4, lastProgressAt: oldMs }, key)
+  const events = [
+    { type: 'turn/start', time: Date.now() - 1_000 },
+    { type: 'tool/call', time: Date.now() },
+  ]
+  agent.session.snapshotEvents = () => events
+
+  const outcome = await reconcileLoop(ctx, agent, log)
+  assert.ok(!calls.includes('goals.block'), `工具执行期间不该判停，实际：${calls.join(',')}`)
+  assert.notEqual(outcome.action, 'block')
+  const state = readLoopState(cwd, key)
+  assert.equal(state.idleTicks, 0, '工具执行把空转计数归零')
+  assert.equal(state.lastProgressAt, events[1].time)
+  assert.equal(state.pausedBy, undefined)
+})
+
+test('从空转暂停恢复 active 时清零计数，不在下一次巡检立刻再停', async () => {
+  const { reconcileLoop } = await import('../lib/watchdog.js')
+  const { readLoopState, writeLoopState, sessionKeyOf } = await import('../lib/loop-journal.js')
+  const cwd = mkdtempSync(join(tmpdir(), 'dsma-idle-resume-'))
+  writeFileSync(join(cwd, 'GOAL.md'), '# 目标\n')
+  mkdirSync(join(cwd, '.agi'), { recursive: true })
+  const oldMs = Date.now() - 3 * 3600_000
+  writeFileSync(join(cwd, '.agi', 'progress.jsonl'), `${JSON.stringify({ ts: new Date(oldMs).toISOString(), text: '真进度' })}\n`)
+  const goal = { id: 'g1', phase: 'active', activation: 'armed', revision: 2 }
+  const { ctx, calls, agent, log } = loopCtx({ goal })
+  agent.session.header.cwd = cwd
+  const key = sessionKeyOf(agent.session)
+  await writeLoopState(cwd, {
+    idleTicks: 5,
+    lastProgressAt: oldMs,
+    lastIdleTurnKey: '0:old',
+    pausedBy: 'idle',
+    pausedAt: new Date().toISOString(),
+    pausedReason: '连续 5 轮没有任何产出，先停在这里等人工确认',
+  }, key)
+
+  const outcome = await reconcileLoop(ctx, agent, log)
+  assert.ok(!calls.includes('goals.block'), `刚恢复不该立刻再判停，实际：${calls.join(',')}`)
+  assert.notEqual(outcome.action, 'block')
+  const state = readLoopState(cwd, key)
+  assert.equal(state.idleTicks, 0)
+  assert.equal(state.pausedBy, undefined)
+  assert.equal(state.pausedReason, undefined)
+  assert.equal(state.lastIdleTurnKey, undefined)
 })

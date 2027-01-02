@@ -282,3 +282,29 @@ test('deriveGoalActionDenial：说清现场，而不是只丢一句权限不足'
   )
   assert.match(deriveGoalActionDenial('resume', { phase: 'blocked' }), /需要一个直接人类回合/)
 })
+
+test('人类续行里看门狗判停的 goal 允许 resume，其余 blocked 与动作照旧被拦', () => {
+  const base = {
+    text: '继续这个任务',
+    hasDurableMission: true,
+    goalChecked: true,
+    toolName: 'update_goal',
+    goalAction: 'resume',
+    goalPhase: 'blocked',
+  }
+  const idle = { phase: 'blocked', blockedReason: { code: 'idle', message: '连续 5 轮没有任何产出' } }
+  assert.equal(continuationToolDecision({ ...base, goal: idle }), 'allow')
+  assert.equal(continuationToolDecision({ ...base, goal: idle, goalChecked: false }), 'require-goal-check')
+
+  // 模型自报阻塞、缺少原因码的 blocked 都不是系统持有，仍需人来解除。
+  assert.equal(continuationToolDecision({
+    ...base,
+    goal: { phase: 'blocked', blockedReason: { code: 'model-reported' } },
+  }), 'deny-unarmed')
+  assert.equal(continuationToolDecision({ ...base, goal: { phase: 'blocked' } }), 'deny-unarmed')
+  // 只有 resume 放行；complete/blocked/pause 不借这条路出去。
+  assert.equal(continuationToolDecision({ ...base, goal: idle, goalAction: undefined }), 'deny-unarmed')
+  assert.equal(continuationToolDecision({ ...base, goal: idle, goalAction: 'pause' }), 'deny-unarmed')
+  // 非 goal 工具不受影响。
+  assert.equal(continuationToolDecision({ ...base, goal: idle, toolName: 'bash', goalAction: undefined }), 'deny-unarmed')
+})

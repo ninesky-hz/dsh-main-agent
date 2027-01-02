@@ -354,3 +354,28 @@ test('非人类回合里 pause 与「不是空转」的 resume 执行前就被�
     policyMessage(/只有人能把正在跑的循环按住/),
   )
 })
+
+test('人类续行里被看门狗空转判停的 goal 能通过守卫并恢复', async () => {
+  const context = harness(openTurnLog())
+  context.goals.value = goalRecord({
+    phase: 'blocked',
+    activation: 'disarmed',
+    blockedReason: { code: 'idle', message: '连续 5 轮没有任何产出，先停在这里等人工确认' },
+  })
+
+  // 守卫需要先看到本回合的 get_goal，才允许 resume。
+  const early = await runGuard(context, 'update_goal', { goal_id: 'goal-2f1c', revision: 1, action: 'resume' })
+  assert.equal(early.result?.kind, 'deny')
+  assert.match(early.result.reason, /请先调用 get_goal/)
+  await runGoalTool(context, 'get_goal', {})
+
+  const guard = await runGuard(context, 'update_goal', { goal_id: 'goal-2f1c', revision: 1, action: 'resume' })
+  assert.equal(guard.result, 'next', '人类明确续行时应允许解除系统自己的空转判停')
+  const resumed = await runGoalTool(context, 'update_goal', { goal_id: 'goal-2f1c', revision: 1, action: 'resume' })
+  assert.equal(resumed.goal.phase, 'active')
+
+  // 同一阻断现场里，模型自报阻塞仍需人来决定，不能借这条路恢复。
+  context.goals.value = goalRecord({ phase: 'blocked', blockedReason: { code: 'model-reported', message: 'stuck' } })
+  const reported = await runGuard(context, 'update_goal', { goal_id: 'goal-2f1c', revision: 1, action: 'resume' })
+  assert.equal(reported.result?.kind, 'deny')
+})
